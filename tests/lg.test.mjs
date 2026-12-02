@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createKeyStore, createLgSession, LG_STATE, MANIFEST_REVISION, NO_WAKE, PERMISSIONS, registrationPayload } from '../lib/lg.mjs';
+import { createKeyStore, createLgSession, LG_STATE, MANIFEST_REVISION, NO_WAKE, PERMISSIONS, pointerUrls, RECONNECT_DELAYS, registrationPayload } from '../lib/lg.mjs';
 import { magicPacket, normalizeMac } from '../lib/wol.mjs';
 import { UserError } from '../lib/errors.mjs';
 
@@ -12,7 +12,9 @@ const HOST = '192.168.1.42';
 const TV_CERT = 'AA:BB:CC';
 
 // Etterligner en LG-TV: svarer på registrering, pekersocket og SSAP-kall.
-function fakeTv({ failSecure = false, failAll = false, approve = true, muted = false, fingerprint = TV_CERT, pointerDenied = false, playState = null } = {}) {
+// silent: TV-en svarer ikke lenger (halvåpen forbindelse). failPointer: 'all' eller 'secure' pekersocketer feiler.
+function fakeTv({ failSecure = false, failAll = false, approve = true, muted = false, fingerprint = TV_CERT, pointerDenied = false, playState = null, failPointer = null } = {}) {
+  const flags = { silent: false };
   const opened = [];
   const sockets = [];
   const sent = { control: [], pointer: [] };
@@ -28,6 +30,7 @@ function fakeTv({ failSecure = false, failAll = false, approve = true, muted = f
       sent[this.kind].push(text);
       if (this.kind !== 'control') return;
       const message = JSON.parse(text);
+      if (flags.silent) return;
       const reply = (data) => queueMicrotask(() => this.emit('message', JSON.stringify(data)));
       if (message.type === 'register') {
         if (approve) reply({ type: 'registered', id: 'register_0', payload: { 'client-key': 'nøkkel-123' } });
@@ -61,6 +64,9 @@ function fakeTv({ failSecure = false, failAll = false, approve = true, muted = f
   const openSocket = async (url, options = {}) => {
     opened.push(url);
     if (failAll || (failSecure && url.startsWith('wss:'))) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+    if (url.includes('pointer') && (failPointer === 'all' || (failPointer === 'secure' && url.startsWith('wss:')))) {
+      throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' });
+    }
     if (url.startsWith('wss:') && options.expectFingerprint && options.expectFingerprint !== fingerprint) {
       throw Object.assign(new Error('mismatch'), { name: 'CertificateMismatch' });
     }
@@ -68,7 +74,7 @@ function fakeTv({ failSecure = false, failAll = false, approve = true, muted = f
     sockets.push(socket);
     return socket;
   };
-  return { openSocket, opened, sent, sockets };
+  return { openSocket, opened, sent, sockets, flags };
 }
 
 function memoryKeys(initial = {}) {
@@ -321,3 +327,139 @@ test('én knapp for spill av / pause: veksler lokalt når TV-en ikke oppgir stat
   assert.equal(JSON.parse(tv.sent.control.at(-1)).uri, 'ssap://media.controls/pause');
 });
 
+
+// ---------- Stabil forbindelse (mammas LG: «kobler til, men faller ut») ----------
+
+test('TV-en lukker navigasjonen: forblir klar, og neste knappetrykk åpner en ny pekersocket', async () => {
+  const { tv, lg } = await readySession();
+  const first = tv.sockets.find((s) => s.kind === 'pointer');
+  first.close();
+  assert.equal(lg.ready, true, 'volum, apper og resten virker fortsatt');
+  assert.equal(lg.state, LG_STATE.ready);
+  await lg.command('Down');
+  const pointers = tv.sockets.filter((s) => s.kind === 'pointer');
+  assert.ok(pointers.length >= 2, 'ny pekersocket');
+  assert.equal(tv.sent.pointer.at(-1), 'type:button\nname:DOWN\n\n');
+  assert.equal(pointers.at(-1).readyState, 1);
+});
+
+test('navigasjonen åpnes også på nytt i bakgrunnen, så neste trykk går rett gjennom', async () => {
+  const { tv, lg } = await readySession();
+  tv.sockets.find((s) => s.kind === 'pointer').close();
+  await settle(600);
+  assert.equal(tv.sockets.filter((s) => s.kind === 'pointer' && s.readyState === 1).length, 1);
+  await lg.command('Left');
+  assert.equal(tv.sent.pointer.at(-1), 'type:button\nname:LEFT\n\n');
+});
+
+test('samtidige knappetrykk mens navigasjonen åpnes, deler ett forsøk', async () => {
+  const { tv, lg } = await readySession();
+  tv.sockets.find((s) => s.kind === 'pointer').close();
+  await Promise.all([lg.command('Up'), lg.command('Up'), lg.command('Right')]);
+  assert.equal(tv.sockets.filter((s) => s.kind === 'pointer').length, 2);
+  assert.deepEqual(tv.sent.pointer.slice(-3).sort(), ['type:button\nname:RIGHT\n\n', 'type:button\nname:UP\n\n', 'type:button\nname:UP\n\n']);
+});
+
+test('kryptert TV: pekersocket på ws://…:3000 prøves som wss://…:3001 først', async () => {
+  assert.deepEqual(pointerUrls(`ws://${HOST}:3000/resources/abc/netinput.pointer.sock`, true),
+    [`wss://${HOST}:3001/resources/abc/netinput.pointer.sock`, `ws://${HOST}:3000/resources/abc/netinput.pointer.sock`]);
+  assert.deepEqual(pointerUrls(`ws://${HOST}:3000/p`, false), [`ws://${HOST}:3000/p`]);
+  assert.deepEqual(pointerUrls(`wss://${HOST}:3001/p`, true), [`wss://${HOST}:3001/p`]);
+  const { tv, lg } = await readySession();
+  assert.ok(tv.opened.includes(`wss://${HOST}:3001/pointer`));
+  await lg.command('Up');
+  assert.equal(tv.sent.pointer.at(-1), 'type:button\nname:UP\n\n');
+});
+
+test('kryptert TV der wss-pekersocketen feiler: faller tilbake til ws://…:3000', async () => {
+  const { tv, lg } = await readySession({ tv: { failPointer: 'secure' } });
+  const pointerOpens = tv.opened.filter((url) => url.includes('pointer'));
+  assert.deepEqual(pointerOpens, [`wss://${HOST}:3001/pointer`, `ws://${HOST}:3000/pointer`]);
+  await lg.command('Select');
+  assert.equal(tv.sent.pointer.at(-1), 'type:button\nname:ENTER\n\n');
+});
+
+test('navigasjonen kan ikke åpnes: tydelig feil på piltaster, men volum virker', async () => {
+  const { tv, lg } = await readySession({ tv: { failPointer: 'all' } });
+  assert.equal(lg.ready, true);
+  await assert.rejects(lg.command('Up'), (error) => error instanceof UserError && error.message === LG_STATE.pointerFailed);
+  await lg.command('VolumeUp');
+  assert.equal(JSON.parse(tv.sent.control.at(-1)).uri, 'ssap://audio/volumeUp');
+});
+
+test('død forbindelse: livstegn uten svar kobler til på nytt med lagret nøkkel', async () => {
+  const { tv, lg } = await readySession({ session: { heartbeatMs: 0, heartbeatTimeout: 10, reconnectDelays: [20, 20] } });
+  const controls = () => tv.sockets.filter((s) => s.kind === 'control');
+  tv.flags.silent = true; // TV-en gikk i hvilemodus, eller telefonen byttet Wi‑Fi-punkt
+  lg.keepAlive();
+  await settle(25);
+  assert.equal(lg.ready, true, 'ett uteblitt svar er ikke nok');
+  lg.keepAlive();
+  await settle(25);
+  assert.equal(controls()[0].readyState, 3, 'den døde forbindelsen er lukket');
+  assert.equal(lg.state, LG_STATE.reconnecting);
+  tv.flags.silent = false;
+  await settle(60);
+  assert.equal(lg.ready, true, 'klar igjen');
+  assert.ok(controls().length >= 2);
+});
+
+test('livstegn sendes bare når TV-en har vært stille, og ikke før den er klar', async () => {
+  const tv = fakeTv({ approve: false });
+  const lg = createLgSession({ keyStore: memoryKeys(), openSocket: tv.openSocket, log: () => {}, heartbeatMs: 0 });
+  await lg.connect(HOST);
+  const before = tv.sent.control.length;
+  lg.keepAlive();
+  assert.equal(tv.sent.control.length, before, 'ingen livstegn under paring');
+  lg.disconnect();
+  const { tv: tv2, lg: lg2 } = await readySession({ session: { heartbeatMs: 60_000 } });
+  const count = tv2.sent.control.length;
+  lg2.keepAlive();
+  assert.equal(tv2.sent.control.length, count, 'nylig kontakt: ingen livstegn');
+});
+
+test('to kommandoer uten svar på rad kobler til på nytt', async () => {
+  const { tv, lg } = await readySession({ session: { requestTimeout: 10, reconnectDelays: [20] } });
+  tv.flags.silent = true;
+  await assert.rejects(lg.command('VolumeUp'), /svarte ikke/);
+  assert.equal(lg.ready, true);
+  await assert.rejects(lg.command('VolumeDown'), /svarte ikke/);
+  assert.equal(lg.state, LG_STATE.reconnecting);
+  tv.flags.silent = false;
+  await settle(50);
+  assert.equal(lg.ready, true);
+});
+
+test('et svar imellom nullstiller tellingen', async () => {
+  const { tv, lg } = await readySession({ session: { requestTimeout: 10 } });
+  tv.flags.silent = true;
+  await assert.rejects(lg.command('VolumeUp'), /svarte ikke/);
+  tv.flags.silent = false;
+  await lg.command('VolumeUp');
+  tv.flags.silent = true;
+  await assert.rejects(lg.command('VolumeUp'), /svarte ikke/);
+  assert.equal(lg.ready, true, 'bare ett uteblitt svar siden forrige svar');
+});
+
+test('gjenoppkoblingen gir ikke opp etter et halvt minutt', () => {
+  const total = RECONNECT_DELAYS.reduce((sum, ms) => sum + ms, 0);
+  assert.ok(total >= 4 * 60_000, `prøver i ${total / 1000} s`);
+  assert.ok(Math.max(...RECONNECT_DELAYS) <= 30_000, 'aldri mer enn 30 s mellom forsøkene');
+});
+
+test('forbindelsen faller ut mens navigasjonen hentes: kobler til på nytt, ikke «Par på nytt»', async () => {
+  const { tv, lg } = await readySession({ session: { reconnectDelays: [20] } });
+  const control = tv.sockets.find((s) => s.kind === 'control');
+  tv.sockets.find((s) => s.kind === 'pointer').close();
+  tv.flags.silent = true; // forespørselen om ny pekersocket blir hengende …
+  const pressing = lg.command('Up').catch((error) => error);
+  await settle(5);
+  control.close(); // … og så faller forbindelsen ut
+  await pressing;
+  await settle(5);
+  assert.notEqual(lg.code, 'needs-repair');
+  assert.equal(lg.state, LG_STATE.reconnecting);
+  tv.flags.silent = false;
+  await settle(60);
+  assert.equal(lg.ready, true);
+});

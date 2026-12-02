@@ -203,6 +203,8 @@ export function createBridge({
       };
     }
     const tv = tvSession();
+    // Appen spør om status hvert 2,5 s mens den er åpen: da sjekkes også at forbindelsen lever (LG).
+    tv.keepAlive?.();
     return { device: publicDevice(selected), ready: tv.ready, state: tv.state, code: tv.code, capabilities: capabilities() };
   }
 

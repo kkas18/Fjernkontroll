@@ -43,7 +43,7 @@ Oppdater med `cd ~/fjern && git pull`.
 - **Slå på og av:** Roku-TV-er slås på med `PowerOn`. LG slås på med Wake-on-LAN når TV-en har vært tilkoblet én gang og **Slå på via Wi‑Fi** er aktivert på TV-en (ofte under *Mobil TV på*; plasseringen varierer per modell).
 - **YouTube:** søk i YouTube-fanen (eller 🎤 for talesøk), og se resultatene med bilder på mobilen. Treffene og forslag til søkeord kommer mens du skriver, uten å trykke Søk. Trykk på en video, så spilles den på TV-en, og «Spilles nå» viser hva som går, både i fanen og på fjernkontrollen. Søket leser YouTubes offentlige søkeside gjennom broen, og forslagene kommer fra Googles forslagstjeneste. Ingen konto eller API-nøkkel trengs. Talesøk bruker telefonens egen talegjenkjenning i Android-appen, og Chromes i nettversjonen.
 - **Skriv på TV** (under **Mer**): skriv i tekstfeltet som er åpent på TV-en, for eksempel et passord, og slett tegn eller trykk Enter.
-- **Automatisk gjenoppkobling** for LG når forbindelsen faller ut, og helsesjekk for Roku.
+- **Stabil LG-forbindelse:** Lukker TV-en navigasjonen, åpnes den på nytt ved neste knappetrykk, og resten virker imens. Mens appen er åpen, sjekkes det at TV-en svarer: Har den vært stille i 15 sekunder, spør appen om lydstatus. Uteblir to svar (TV-en i hvilemodus, nytt Wi‑Fi-punkt), kobler appen til på nytt med lagret nøkkel, uten ny godkjenning. Gjenoppkoblingen prøver i ca. 4,5 minutter. På nyere LG-modeller med stengt port 3000 åpnes navigasjonen kryptert på port 3001. Roku har helsesjekk.
 
 ## Krav
 

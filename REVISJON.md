@@ -626,3 +626,33 @@ Skår etter: **8,5/10**. Det som gjenstår er å teste mot ekte TV-er og bokser.
 - Ende-til-ende med den ekte Node-broen uten TV: første oppstart søker, og en ukjent IP-adresse gir forklaring og merkevalg etter 78 ms, uten JS-feil.
 
 Skår etter: **9/10**. Det som gjenstår er å teste tilkoblingen mot ekte TV-er av alle fire merkene.
+
+## Runde 14: stabil LG-forbindelse (3.1.0)
+**Brukerens tilbakemelding:** Problemer med å koble til mammas LG-TV. Den kobler til, men faller ut etterpå, eller knappene slutter å virke.
+
+**Metode:** Gjennomgang av LG-økten i både Node (`lib/lg.mjs`) og Android (`Lg.kt`), med vekt på hva som skjer etter at tilkoblingen er godkjent. Feilene ble gjenskapt med en falsk LG-TV i testene (Node og ekte WebSocket i Kotlin).
+
+### Funn
+| # | Funn | Alvor |
+|---|---|---|
+| 1 | Navigasjon (piltaster, OK, Tilbake, Hjem) går over en egen pekersocket. Lukket TV-en den, ble hele økten «ikke klar», også volum og apper. Appen prøvde bare én gang å åpne en ny, og ble ellers stående på «Navigasjonen ble frakoblet». | Alvorlig |
+| 2 | Ingen livstegn. En halvåpen forbindelse (TV-en i hvilemodus, telefonen bytter Wi‑Fi-punkt) ble ikke oppdaget. Piltaster forsvant uten feilmelding, og andre kommandoer ga «svarte ikke» uten at appen koblet til på nytt. | Alvorlig |
+| 3 | Gjenoppkoblingen ga opp etter fem forsøk (31 sekunder). En TV som brukte litt lenger tid på å starte, ble stående som «Fikk ikke kontakt». | Middels |
+| 4 | Nyere webOS kan ha stengt port 3000, men oppgir likevel pekersocketen som `ws://…:3000`. Da virket aldri navigasjonen på krypterte TV-er. | Middels |
+| 5 | Applisten hadde samme frist (4 s) som en tastetrykk. På TV-er med mange apper kunne den gå ut på tid. | Lav |
+
+### Utbedring (Node og Android likt)
+1. **TV-en er klar så lenge kontrollforbindelsen lever.** Pekersocketen åpnes ved siden av, på nytt i bakgrunnen når TV-en lukker den, og ved neste knappetrykk. Samtidige trykk deler ett forsøk. Kan den ikke åpnes, gir piltastene en tydelig feil, mens volum og apper virker. Bare et eksplisitt nei fra TV-en (manglende tillatelse) gir «Par på nytt».
+2. **Livstegn:** Appen spør om status hvert 2,5 sekund mens den er åpen. Har TV-en da vært stille i 15 sekunder, sendes `audio/getStatus`. To svar som uteblir på rad, fra livstegn eller vanlige kommandoer, betyr død forbindelse. Da kuttes den, og appen kobler til på nytt med lagret nøkkel, uten ny godkjenning på TV-en. I bakgrunnen sendes ingenting.
+3. **Gjenoppkobling i ca. 4,5 minutter:** 1, 2, 4, 8 og 15 sekunder, deretter hvert 30. sekund.
+4. **Kryptert navigasjon:** `ws://…:3000` prøves som `wss://…:3001` først når kontrollforbindelsen er kryptert, og deretter som oppgitt.
+5. **Lengre frister** for applisten (10 s) og kildelisten (8 s).
+6. **Tips i «Finner du ikke TV-en?»:** Slå på «Hurtigstart+», og gi TV-en fast IP-adresse i ruteren.
+7. **Feilsøkingsloggen** viser hver hendelse: «TV-en lukket navigasjonen, åpner en ny», «navigasjon tilkoblet (kryptert)» og «TV-en svarer ikke, kobler til på nytt».
+
+### Verifisert
+- Node: 12 nye LG-tester. 11 av dem feiler mot forrige versjon og består nå; den tolvte sjekker at et svar nullstiller tellingen. LG har nå **36/36** tester.
+  - Én av testene dekker et kanttilfelle som ble funnet under gjennomgangen: Faller forbindelsen ut mens navigasjonen hentes, skal appen koble til på nytt, ikke be om «Par på nytt».
+  - Totalt i Node: `npm run verify` **153/153**.
+- Kotlin: ny `LgStabilityLiveTest` med falsk LG-TV over ekte WebSocket. Den dekker pekersocket lukket av TV-en, en TV som slutter å svare og kobles til på nytt, navigasjon som ikke kan åpnes, og URL-omskriving. Kotlin har **44/44**.
+- `npm run check:ui`: **146/146**, uendret grensesnitt bortsett fra det nye tipset.

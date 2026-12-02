@@ -2,8 +2,10 @@ package no.fjern.app
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,7 +44,9 @@ class LgSession(
     private val connectTimeoutMs: Long = 5000,
     private val pairingTimeoutMs: Long = 30_000,
     private val requestTimeoutMs: Long = 4000,
-    private val reconnectDelays: List<Long> = listOf(1000, 2000, 4000, 8000, 16_000),
+    private val reconnectDelays: List<Long> = RECONNECT_DELAYS,
+    private val heartbeatMs: Long = HEARTBEAT_MS,
+    private val heartbeatTimeoutMs: Long = 5000,
     private val wakeDelays: List<Long> = listOf(3000, 3000, 4000, 5000, 5000, 5000, 5000),
 ) {
     companion object {
@@ -58,9 +62,36 @@ class LgSession(
         const val REJECTED = "TV-en avviste paringen. Velg TV-en og prøv igjen."
         const val NO_POINTER = "TV-en ga ikke tilgang til navigasjon. Trykk «Par på nytt» og godkjenn forespørselen på TV-en."
         const val POINTER_LOST = "Navigasjonen ble frakoblet. Velg TV-en for å koble til igjen."
+        const val POINTER_FAILED = "Fikk ikke kontakt med navigasjonen på TV-en. Prøv igjen om litt."
         const val LOST = "LG TV ble frakoblet. Velg TV-en for å koble til igjen."
         const val CERT_CHANGED = "TV-ens sertifikat er endret siden paringen. Det kan bety at noen utgir seg for TV-en. Par på nytt bare hvis TV-en er tilbakestilt eller oppdatert."
         const val NO_WAKE = "Slå på krever at TV-en har vært tilkoblet én gang, og at «Slå på via Wi‑Fi» er aktivert i TV-ens innstillinger."
+
+        /**
+         * Gjenoppkobling når en klar forbindelse faller ut: raskt først, deretter hvert 30. sekund i ca.
+         * 4,5 minutter (TV-en kan være i ferd med å starte, eller telefonen bytter Wi‑Fi-punkt).
+         */
+        val RECONNECT_DELAYS: List<Long> = listOf(1000L, 2000L, 4000L, 8000L, 15_000L) + List(8) { 30_000L }
+
+        /**
+         * Livstegn: har TV-en vært stille så lenge mens appen er åpen, spør vi om lydstatus. To svar som
+         * uteblir betyr at forbindelsen er død (TV-en i hvilemodus, nytt Wi‑Fi-punkt), og da kobler vi til på nytt.
+         */
+        const val HEARTBEAT_MS = 15_000L
+        const val POINTER_URI = "ssap://com.webos.service.networkinput/getPointerInputSocket"
+
+        /**
+         * Pekersocketen (navigasjon): TV-en oppgir ofte ws://…:3000 selv når kontrollforbindelsen er
+         * kryptert, men nyere webOS har stengt port 3000. Da prøves wss://…:3001 først.
+         */
+        fun pointerUrls(socketPath: String, secure: Boolean): List<String> {
+            val match = Regex("^ws://([^/]+):3000(/.*)?$").find(socketPath)
+            if (secure && match != null) {
+                val rest = match.groupValues[2].ifEmpty { "/" }
+                return listOf("wss://${match.groupValues[1]}:3001$rest", socketPath)
+            }
+            return listOf(socketPath)
+        }
 
         // Samme tillatelser som LG-biblioteket i Home Assistant (aiowebostv). CONTROL_MOUSE_AND_KEYBOARD
         // er påkrevd for pekersocketen (navigasjon); uten den svarer TV-en «401 insufficient permissions».
@@ -141,6 +172,11 @@ class LgSession(
     private var generation = 0
     private var control: Socket? = null
     private var pointer: Socket? = null
+    private var pointerOpening: Deferred<Unit>? = null
+    private var secure = false
+    private var lastHeard = 0L
+    private var misses = 0
+    private var probing = false
     private var apps: List<App> = emptyList()
     private var pairingJob: Job? = null
     private var reconnectJob: Job? = null
@@ -228,6 +264,40 @@ class LgSession(
         closeSocket(pointer)
         closeSocket(control)
         host = null; control = null; pointer = null; ready = false; status = IDLE; code = null; canWake = false; apps = emptyList(); model = null
+        pointerOpening = null; secure = false; lastHeard = 0L; misses = 0; probing = false
+    }
+
+    /**
+     * Kontrollforbindelsen falt ut (eller svarer ikke): avvis ventende kall, og koble til på nytt med
+     * lagret nøkkel hvis TV-en var klar.
+     */
+    private fun controlLost(gen: Int, s: Socket, target: String) {
+        if (!current(gen) || control !== s) return
+        val wasReady = ready || pointer != null
+        pairingJob?.cancel()
+        rejectPending(LOST)
+        ready = false
+        control = null
+        closeSocket(pointer)
+        pointer = null
+        if (wasReady) scheduleReconnect(target, 0, reconnectDelays)
+        else if (status != PAIRING_TIMEOUT) status = LOST
+    }
+
+    /** Halvåpen forbindelse (etter hvilemodus eller Wi‑Fi-bytte): kutt den, og koble til på nytt. */
+    private fun dropControl(reason: String) {
+        val socket = control ?: return
+        val target = host ?: return
+        log("LG: $reason, kobler til på nytt")
+        socket.open = false
+        runCatching { socket.ws.cancel() }
+        controlLost(generation, socket, target)
+    }
+
+    /** Et svar som uteblir, telles. To på rad (uten noe annet fra TV-en imellom) betyr død forbindelse. */
+    private fun missed() {
+        misses += 1
+        if (misses >= 2 && ready) dropControl("TV-en svarer ikke")
     }
 
     suspend fun disconnect() = withContext(state) { resetLocked() }
@@ -265,6 +335,7 @@ class LgSession(
             withTimeout(timeoutMs) { deferred.await() }
         } catch (e: TimeoutCancellationException) {
             pending.remove(id)
+            missed()
             throw UserError("LG TV svarte ikke på kommandoen.", 504)
         }
     }
@@ -307,50 +378,91 @@ class LgSession(
         }
     }
 
-    private suspend fun openPointer(gen: Int, retry: Boolean = true) {
+    /** TV-en ga ikke tilgang til navigasjon (manglende tillatelse): det krever ny paring. */
+    private fun denyPointer() {
+        ready = false
+        status = NO_POINTER
+        code = "needs-repair"
+    }
+
+    /**
+     * Henter adressen til pekersocketen og åpner den. TV-en lukker den av og til selv; da åpnes en ny
+     * (i bakgrunnen og ved neste knappetrykk) uten at resten av forbindelsen påvirkes.
+     */
+    private suspend fun openPointer(gen: Int) {
         val path = try {
-            request("ssap://com.webos.service.networkinput/getPointerInputSocket")?.optString("socketPath")
+            request(POINTER_URI)?.optString("socketPath")
         } catch (e: Exception) {
             e.rethrowCancellation()
+            if (!current(gen)) return
             log("LG: pekersocket avvist (${e.message})")
-            null
-        }
-        if (!current(gen)) return
-        if (path == null || !Regex("^wss?://").containsMatchIn(path)) {
-            status = NO_POINTER
-            code = "needs-repair"
+            // Bare et eksplisitt nei fra TV-en (502) over en levende forbindelse betyr manglende tillatelse. Et
+            // tidsavbrudd, eller en forbindelse som falt ut imens, skal gi ny tilkobling, ikke «Par på nytt».
+            if (e is UserError && e.status == 502 && control?.open == true) denyPointer()
             return
         }
-        try {
-            val socket = openSocket(path, null, { _, _ -> }) { closedSocket ->
-                if (!current(gen) || pointer !== closedSocket) return@openSocket
-                ready = false
-                pointer = null
-                status = POINTER_LOST
-                // Kontrollforbindelsen lever ofte videre: prøv å hente en ny pekersocket én gang.
-                if (control?.open == true) scope.launch(state) {
-                    delay(1000)
-                    if (current(gen)) openPointer(gen, retry = false)
-                }
+        if (!current(gen)) return
+        if (path.isNullOrEmpty() || !Regex("^wss?://").containsMatchIn(path)) return denyPointer()
+        for (url in pointerUrls(path, secure)) {
+            try {
+                val socket = openSocket(url, null, { _, _ -> }) { closed -> pointerClosed(gen, closed) }
+                if (!current(gen) || control?.open != true) return closeSocket(socket)
+                pointer = socket
+                log("LG: navigasjon tilkoblet (${if (url.startsWith("wss:")) "kryptert" else "ukryptert"})")
+                return
+            } catch (e: Exception) {
+                e.rethrowCancellation()
+                log("LG: pekersocket $url feilet (${e.message})")
             }
-            if (!current(gen)) return closeSocket(socket)
-            pointer = socket
-            ready = true
-            status = READY
-            log("LG: klar (navigasjon tilkoblet)")
-            if (retry) host?.let {
-                rememberMac(it)
-                rememberModel()
+        }
+    }
+
+    private fun pointerClosed(gen: Int, closed: Socket) {
+        if (!current(gen) || pointer !== closed) return
+        pointer = null
+        log("LG: TV-en lukket navigasjonen, åpner en ny")
+        scope.launch(state) {
+            delay(500)
+            if (current(gen) && ready && pointer == null) {
+                try { ensurePointer() } catch (e: Exception) { e.rethrowCancellation() }
             }
-        } catch (e: Exception) {
-            e.rethrowCancellation()
-            log("LG: pekersocket feilet (${e.message})")
-            if (current(gen)) status = POINTER_LOST
+        }
+    }
+
+    /** Gir en åpen pekersocket, og åpner en ny hvis TV-en har lukket den. Samtidige kall deler forsøket. */
+    private suspend fun ensurePointer(): Socket {
+        pointer?.takeIf { it.open }?.let { return it }
+        val gen = generation
+        val opening = pointerOpening?.takeIf { it.isActive } ?: scope.async(state) { openPointer(gen) }.also { pointerOpening = it }
+        opening.await()
+        if (current(gen)) pointer?.takeIf { it.open }?.let { return it }
+        throw UserError(if (ready) POINTER_FAILED else status, 502)
+    }
+
+    /**
+     * Kalles ved hver statusforespørsel fra appen (hvert 2,5 s mens den er åpen). Har TV-en vært stille
+     * lenge, spør vi om lydstatus; svar som uteblir, telles i request(). I bakgrunnen sendes ingenting.
+     */
+    fun keepAlive() {
+        scope.launch(state) {
+            val socket = control
+            if (!ready || probing || socket == null || !socket.open) return@launch
+            if (System.currentTimeMillis() - lastHeard < heartbeatMs) return@launch
+            probing = true
+            try {
+                request("ssap://audio/getStatus", timeoutMs = heartbeatTimeoutMs)
+            } catch (e: Exception) {
+                e.rethrowCancellation() // tidsavbrudd telles i request(); en feilmelding fra TV-en betyr at den lever
+            } finally {
+                probing = false
+            }
         }
     }
 
     private fun onMessage(gen: Int, socket: Socket, raw: String) {
         if (!current(gen)) return
+        lastHeard = System.currentTimeMillis()
+        misses = 0
         val message = runCatching { JSONObject(raw) }.getOrNull() ?: return
         val id = message.optString("id")
         val waiting = pending.remove(id)
@@ -374,9 +486,22 @@ class LgSession(
                     runCatching { keyStore.update(target, key = key, fingerprint = fp, rev = if (key != null) MANIFEST_REVISION else null) }
                         .onFailure { log("LG: kunne ikke lagre nøkkel (${it.message})") }
                 }
-                status = PREPARING
-                log("LG: paring godkjent")
-                scope.launch(state) { openPointer(gen) }
+                // Kontrollforbindelsen er godkjent: TV-en er klar (volum, apper …). Navigasjonen åpnes ved
+                // siden av, og på nytt ved behov.
+                ready = true
+                status = READY
+                code = null
+                log("LG: paring godkjent, klar")
+                scope.launch(state) {
+                    try { ensurePointer() } catch (e: Exception) { e.rethrowCancellation() }
+                }
+                host?.let { target ->
+                    scope.launch(state) {
+                        if (!current(gen)) return@launch
+                        rememberMac(target)
+                        rememberModel()
+                    }
+                }
             }
             "error" -> {
                 pairingJob?.cancel()
@@ -394,24 +519,12 @@ class LgSession(
         val stored = keyStore.get(target)
         canWake = stored?.mac != null
 
-        val (socket, _) = try {
+        val (socket, isSecure) = try {
             openControl(
                 target,
                 stored?.fingerprint,
                 onMessage = { s, raw -> onMessage(gen, s, raw) },
-                onClose = { s ->
-                    if (current(gen) && control === s) {
-                        val wasReady = ready || pointer != null
-                        pairingJob?.cancel()
-                        rejectPending(LOST)
-                        ready = false
-                        control = null
-                        closeSocket(pointer)
-                        pointer = null
-                        if (wasReady) scheduleReconnect(target, 0, reconnectDelays)
-                        else if (status != PAIRING_TIMEOUT) status = LOST
-                    }
-                },
+                onClose = { s -> controlLost(gen, s, target) },
             )
         } catch (e: CertificateMismatch) {
             log("LG: sertifikatet stemmer ikke med det som ble låst ved paring")
@@ -428,6 +541,8 @@ class LgSession(
         }
         if (!current(gen)) return closeSocket(socket)
         control = socket
+        secure = isSecure
+        lastHeard = System.currentTimeMillis()
 
         val payload = registrationPayload(stored)
         status = PAIRING
@@ -453,9 +568,10 @@ class LgSession(
         // Tilstander som krever at brukeren gjør noe, skal ikke gi nye forespørsler på TV-en av seg selv.
         if (host == target && status in setOf(CERT_CHANGED, REJECTED, PAIRING_TIMEOUT, NO_POINTER)) return@withContext
         if (ready && host == target) {
+            // Navigasjonen åpnes på nytt ved behov; det holder at kontrollforbindelsen svarer.
             val alive = try {
                 request("ssap://audio/getStatus", timeoutMs = 1500)
-                pointer?.open == true
+                true
             } catch (_: Exception) {
                 false
             }
@@ -473,10 +589,14 @@ class LgSession(
         Unit
     }
 
-    private fun pressButton(name: String) {
-        val socket = pointer
-        if (!ready || socket == null || !socket.open) throw UserError(status, 409)
-        socket.ws.send("type:button\nname:$name\n\n")
+    private suspend fun pressButton(name: String) {
+        if (!ready) throw UserError(status, 409)
+        val frame = "type:button\nname:$name\n\n"
+        val socket = ensurePointer()
+        if (socket.ws.send(frame)) return
+        // send() gir false når OkHttp allerede vet at socketen er lukket: åpne en ny og prøv én gang til.
+        pointerClosed(generation, socket)
+        if (!ensurePointer().ws.send(frame)) throw UserError(POINTER_FAILED, 502)
     }
 
     suspend fun command(key: String) = withContext(state) {
@@ -532,7 +652,8 @@ class LgSession(
 
     suspend fun apps(): List<App> = withContext(state) {
         if (!ready) throw UserError(status, 409)
-        val points = request("ssap://com.webos.applicationManager/listLaunchPoints")?.optJSONArray("launchPoints") ?: JSONArray()
+        // Applisten kan ta noen sekunder på TV-er med mange apper.
+        val points = request("ssap://com.webos.applicationManager/listLaunchPoints", timeoutMs = 10_000)?.optJSONArray("launchPoints") ?: JSONArray()
         val list = mutableListOf<App>()
         for (i in 0 until points.length()) {
             val point = points.optJSONObject(i) ?: continue
@@ -605,7 +726,7 @@ class LgSession(
 
     suspend fun inputs(): List<Input> = withContext(state) {
         if (!ready) throw UserError(status, 409)
-        val devices = request("ssap://tv/getExternalInputList")?.optJSONArray("devices") ?: JSONArray()
+        val devices = request("ssap://tv/getExternalInputList", timeoutMs = 8000)?.optJSONArray("devices") ?: JSONArray()
         val list = mutableListOf<Input>()
         for (i in 0 until devices.length()) {
             val device = devices.optJSONObject(i) ?: continue

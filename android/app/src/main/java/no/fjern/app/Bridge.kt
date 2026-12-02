@@ -146,6 +146,8 @@ class Bridge(
         } else if (device.type == "androidtv") {
             result.put("ready", androidtv.ready).put("state", androidtv.status).put("code", androidtv.code ?: JSONObject.NULL)
         } else {
+            // Appen spør om status hvert 2,5 s mens den er åpen: da sjekkes også at forbindelsen lever.
+            lg.keepAlive()
             result.put("ready", lg.ready).put("state", lg.status).put("code", lg.code ?: JSONObject.NULL)
         }
     }
