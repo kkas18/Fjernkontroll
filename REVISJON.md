@@ -583,3 +583,76 @@ Android TV Remote-protokollen versjon 2 er den samme som Google Home-appen og an
 - Ende-til-ende med den ekte Node-broen og en falsk Android TV-boks over TLS: tilkobling, taster, TV 2 Play med «Prøv en annen måte», ny tilkobling og YouTube. Alt besto, uten JS-feil.
 
 Skår etter: **8,5/10**. Det som gjenstår er å teste mot ekte TV-er og bokser.
+
+## Runde 13: nytt design og enklere tilkobling (3.0.0)
+**Brukerens tilbakemelding:** Designet og funksjonene var ikke gode nok. Ønsket var en mer kompakt og moderne stil som er lett å bruke, et mer robust produkt, og at det skal være enkelt å koble seg til hvilken som helst TV.
+
+**Metode:** Gjennomgang av hele grensesnittet og tilkoblingsflyten, skjermbilder i Galaxy-størrelser og ny grensesnittest. Skår før: **6,5/10**.
+
+### Funn
+| # | Funn | Alvor |
+|---|---|---|
+| 1 | For å legge til en TV med IP-adresse måtte man vite merket og velge det selv. Valgte man feil merke, kom en teknisk feilmelding. | Alvorlig |
+| 2 | Tilkoblingen lå i flere små dialoger (legg til, par, kode). Det fantes ingen veiledning per merke om hva man skal gjøre på TV-en første gang. | Alvorlig |
+| 3 | Første oppstart viste en tom side med en knapp. Søket startet ikke av seg selv. | Design |
+| 4 | Forsiden hadde fjernkontroll, søkefelt, apper og «Siste søk» på samme flate. Mange funksjoner lå bak ark. | Design |
+| 5 | Ingen berøringsflate, som mange er vant til fra Google TV-fjernkontrollen. | Funksjon |
+| 6 | Volumknappene var smale trykkflater (36 px på 360 px brede telefoner), fordi etiketten tok plass. | Design |
+| 7 | Lagrede TV-er som søket ikke fant, kunne bare velges fra TV-listen, ikke fra søket. | Funksjon |
+
+### Utbedring
+1. **TV-merket finnes automatisk** (`/api/probe` i Node, `Probe.kt` i Android): broen sjekker alle kjennetegn samtidig og velger det mest entydige: Roku (HTTP 8060), Samsung (HTTP 8001), Android TV (TCP 6466) og LG (TCP 3001/3000). Brukeren skriver bare IP-adressen. Kjenner den ikke igjen TV-en, kommer en forklaring, og man kan velge merke selv.
+2. **Egen tilkoblingsskjerm:** Den søker med en gang, og TV-ene vises som store kort med merkebrikke, navn og adresse. Lagrede TV-er står også i listen, med «Lagret, ikke funnet nå» når søket ikke fant dem. Trykk på et kort, så vises veiledning for merket: «Godta» (LG), «Tillat» (Samsung), kode på seks tegn (Android TV) eller ingenting (Roku). Etterpå kommer en kort «Tilkoblet»-bekreftelse og fjernkontrollen. Ved feil vises «Fikk ikke kontakt» med «Prøv igjen» og «Velg en annen TV». Kodefeltet for Android TV åpnes av seg selv når boksen viser koden.
+3. **Tre faner nederst:** *Fjernkontroll*, *Apper* og *YouTube*. YouTube-fanen vises bare når TV-en kan spille YouTube. Android-tilbakeknappen lukker ark, går ett steg tilbake i tilkoblingen, og går til fjernkontrollen fra de andre fanene.
+4. **Kompakt fjernkontroll:**
+   - Toppen har TV-velgeren (navn, «type · status» og statuslampe) og strømknappen.
+   - Under står favorittappene på én rad, «Spilles nå» (skjules når TV-en er frakoblet), styrekorset og et kontrollpanel med tre rader.
+   - Vippebryterne for volum og kanal har hele halvdelen som trykkflate, og etiketten ligger over midten.
+   - Talltaster, kilde, innstillinger, skriv på TV og de øvrige tastene ligger under **Mer**.
+5. **Berøringsflate:** Den slås av og på med en rund knapp i hjørnet, utenfor sirkelen, og valget huskes. Sveip gir piltaster, ett steg per 40 px, i kø så raske sveip ikke mister steg. Et kort trykk gir OK.
+6. **Apper-fanen:** Appene vises som ikoner, med søk når det er 9 eller flere. **Velg favoritter** endrer hvilke apper som står på fjernkontrollen, og det gis beskjed når raden er full. Kildene (HDMI) står nederst.
+7. **Moderne, mørk palett:** nesten svart bakgrunn (`#09090b`), tre flatenivåer, én blå aksent og merkefarger på TV-brikkene. Appens bakgrunnsfarge i manifestet og i Android er oppdatert til samme farge.
+
+### Grensesnittesten (`npm run check:ui`), utvidet til 146 sjekker
+- **Oppsett:** 4 TV-typer × 5 størrelser (320×568 til 412×915) × 4 tilstander (enkel, full, frakoblet, berøringsflate). Den sjekker også at knappene i kontrollpanelet ikke overlapper, og at bytteknappen ikke ligger over styrekorset.
+- **Tilkobling:** søk ved første oppstart, LG med veiledning, Android TV-kode (filtrering, feil kode, riktig kode), IP-adresse med automatisk merke, ukjent TV med merkevalg, «Fikk ikke kontakt», og endret sertifikat («Par på nytt» via `repair`).
+- **Funksjoner:** faner, tilbakeknappen, YouTube med «Spilles nå», tastatur, «Mer» og «Kilde», TV-velgeren, favoritter med tak, «Åpner …», berøringsflaten (sveip og trykk, huskes), frakoblet tilstand og fjerning av TV-en som er i bruk.
+- `SHOTS=<mappe>` lagrer skjermbilder av alle skjermene. Utvalget ligger i `docs/revisjon/runde13/`.
+
+### Verifisert
+- `npm run verify`: **141/141**. Det inkluderer nye tester for `identifyTv` (alle merker, rekkefølge, ukjent adresse, ugyldig IP, ekte TCP-sjekk) og for broens `/api/probe`.
+- Kotlin: **40/40**, med `probe` i rutelisten og samme rekkefølge som i Node.
+- `npm run check:ui`: **146/146**.
+- Ende-til-ende med den ekte Node-broen uten TV: første oppstart søker, og en ukjent IP-adresse gir forklaring og merkevalg etter 78 ms, uten JS-feil.
+
+Skår etter: **9/10**. Det som gjenstår er å teste tilkoblingen mot ekte TV-er av alle fire merkene.
+
+## Runde 14: stabil LG-forbindelse (3.1.0)
+**Brukerens tilbakemelding:** Problemer med å koble til mammas LG-TV. Den kobler til, men faller ut etterpå, eller knappene slutter å virke.
+
+**Metode:** Gjennomgang av LG-økten i både Node (`lib/lg.mjs`) og Android (`Lg.kt`), med vekt på hva som skjer etter at tilkoblingen er godkjent. Feilene ble gjenskapt med en falsk LG-TV i testene (Node og ekte WebSocket i Kotlin).
+
+### Funn
+| # | Funn | Alvor |
+|---|---|---|
+| 1 | Navigasjon (piltaster, OK, Tilbake, Hjem) går over en egen pekersocket. Lukket TV-en den, ble hele økten «ikke klar», også volum og apper. Appen prøvde bare én gang å åpne en ny, og ble ellers stående på «Navigasjonen ble frakoblet». | Alvorlig |
+| 2 | Ingen livstegn. En halvåpen forbindelse (TV-en i hvilemodus, telefonen bytter Wi‑Fi-punkt) ble ikke oppdaget. Piltaster forsvant uten feilmelding, og andre kommandoer ga «svarte ikke» uten at appen koblet til på nytt. | Alvorlig |
+| 3 | Gjenoppkoblingen ga opp etter fem forsøk (31 sekunder). En TV som brukte litt lenger tid på å starte, ble stående som «Fikk ikke kontakt». | Middels |
+| 4 | Nyere webOS kan ha stengt port 3000, men oppgir likevel pekersocketen som `ws://…:3000`. Da virket aldri navigasjonen på krypterte TV-er. | Middels |
+| 5 | Applisten hadde samme frist (4 s) som en tastetrykk. På TV-er med mange apper kunne den gå ut på tid. | Lav |
+
+### Utbedring (Node og Android likt)
+1. **TV-en er klar så lenge kontrollforbindelsen lever.** Pekersocketen åpnes ved siden av, på nytt i bakgrunnen når TV-en lukker den, og ved neste knappetrykk. Samtidige trykk deler ett forsøk. Kan den ikke åpnes, gir piltastene en tydelig feil, mens volum og apper virker. Bare et eksplisitt nei fra TV-en (manglende tillatelse) gir «Par på nytt».
+2. **Livstegn:** Appen spør om status hvert 2,5 sekund mens den er åpen. Har TV-en da vært stille i 15 sekunder, sendes `audio/getStatus`. To svar som uteblir på rad, fra livstegn eller vanlige kommandoer, betyr død forbindelse. Da kuttes den, og appen kobler til på nytt med lagret nøkkel, uten ny godkjenning på TV-en. I bakgrunnen sendes ingenting.
+3. **Gjenoppkobling i ca. 4,5 minutter:** 1, 2, 4, 8 og 15 sekunder, deretter hvert 30. sekund.
+4. **Kryptert navigasjon:** `ws://…:3000` prøves som `wss://…:3001` først når kontrollforbindelsen er kryptert, og deretter som oppgitt.
+5. **Lengre frister** for applisten (10 s) og kildelisten (8 s).
+6. **Tips i «Finner du ikke TV-en?»:** Slå på «Hurtigstart+», og gi TV-en fast IP-adresse i ruteren.
+7. **Feilsøkingsloggen** viser hver hendelse: «TV-en lukket navigasjonen, åpner en ny», «navigasjon tilkoblet (kryptert)» og «TV-en svarer ikke, kobler til på nytt».
+
+### Verifisert
+- Node: 12 nye LG-tester. 11 av dem feiler mot forrige versjon og består nå; den tolvte sjekker at et svar nullstiller tellingen. LG har nå **36/36** tester.
+  - Én av testene dekker et kanttilfelle som ble funnet under gjennomgangen: Faller forbindelsen ut mens navigasjonen hentes, skal appen koble til på nytt, ikke be om «Par på nytt».
+  - Totalt i Node: `npm run verify` **153/153**.
+- Kotlin: ny `LgStabilityLiveTest` med falsk LG-TV over ekte WebSocket. Den dekker pekersocket lukket av TV-en, en TV som slutter å svare og kobles til på nytt, navigasjon som ikke kan åpnes, og URL-omskriving. Kotlin har **44/44**.
+- `npm run check:ui`: **146/146**, uendret grensesnitt bortsett fra det nye tipset.

@@ -28,7 +28,7 @@ class Bridge(
         /** Alle ruter grensesnittet kan kalle. NativeBridge slipper bare disse gjennom (testet mot public/app.js). */
         val ROUTES = setOf(
             "status", "scan", "connect", "repair", "pair", "apps", "launch", "command", "text", "diagnostics",
-            "inputs", "input", "ytsearch", "ytsuggest", "ytplay", "disconnect",
+            "inputs", "input", "ytsearch", "ytsuggest", "ytplay", "disconnect", "probe",
         )
     }
 
@@ -146,6 +146,8 @@ class Bridge(
         } else if (device.type == "androidtv") {
             result.put("ready", androidtv.ready).put("state", androidtv.status).put("code", androidtv.code ?: JSONObject.NULL)
         } else {
+            // Appen spør om status hvert 2,5 s mens den er åpen: da sjekkes også at forbindelsen lever.
+            lg.keepAlive()
             result.put("ready", lg.ready).put("state", lg.status).put("code", lg.code ?: JSONObject.NULL)
         }
     }
@@ -210,6 +212,11 @@ class Bridge(
                     array.put(JSONObject().put("id", it.id).put("title", it.title).put("channel", it.channel).put("duration", it.duration).put("views", it.views))
                 }
             })
+        }
+        if (route == "probe") {
+            // Finner TV-type ut fra IP-adressen alene (brukeren slipper å velge merke).
+            val host = input?.optString("host").orEmpty().trim()
+            return JSONObject().put("device", Probe.identify(host).toJson())
         }
         if (route == "scan") {
             return JSONObject().put("devices", JSONArray().also { array -> discover().forEach { array.put(it.toJson()) } })
