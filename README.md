@@ -37,7 +37,8 @@ Oppdater med `cd ~/fjern && git pull`.
 ## Funksjoner
 
 - **Enkel tilkobling til hvilken som helst TV:** Appen søker etter TV-er på Wi‑Fi med en gang og viser dem som kort med merke, navn og adresse. Trykk på en, så får du veiledning for akkurat det merket: «Godta» på LG, «Tillat» på Samsung, kode på Android TV, ingenting på Roku. Med **Skriv inn IP-adresse** trenger du bare adressen: broen sjekker selv om det er Roku, Samsung, Android TV eller LG (`/api/probe`). Kjenner den ikke igjen TV-en, kan du velge merke selv. Lagrede TV-er står også i listen, selv når søket ikke finner dem.
-- **Tre faner nederst:** *Fjernkontroll*, *Apper* og *YouTube*. TV-velgeren og strømknappen står øverst.
+- **Tre faner nederst:** *Fjernkontroll*, *Apper* og *YouTube*. TV-navnet står som overskrift øverst (trykk for å bytte TV), med strømknappen ved siden av.
+- **Rolig design:** Flatene skilles med tone, ikke med rammer. Det er én blå aksent (OK, aktiv fane og hovedknapper), og ingen glød eller glans.
 - **Fjernkontroll:** navigasjon med OK, eller en **berøringsflate** (bytt med knappen i hjørnet; valget huskes). På flaten sveiper du for piltaster, ett steg per 40 px, og trykker for OK. Under den står Tilbake, Hjem, Mer, volum, lyd av, kanal (skjules på Roku-spillere uten TV) og avspilling. Hold inne piler og volum for å gjenta.
 - **Apper:** favorittene står på én rad på fjernkontrollen: 4 på vanlige telefoner og 5 på brede, i tillegg til «Alle». Apper-fanen viser alle appene som ikoner, med søk når det er mange, og **Velg favoritter** for å bytte hvilke som står på fjernkontrollen. Du får beskjed når raden er full. Mens en app startes, viser flisen «Åpner …». Kilder (HDMI) står nederst i Apper-fanen, og under **Mer → Kilde**.
 - **Slå på og av:** Roku-TV-er slås på med `PowerOn`. LG slås på med Wake-on-LAN når TV-en har vært tilkoblet én gang og **Slå på via Wi‑Fi** er aktivert på TV-en (ofte under *Mobil TV på*; plasseringen varierer per modell).

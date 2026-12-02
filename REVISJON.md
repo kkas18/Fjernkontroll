@@ -656,3 +656,38 @@ Skår etter: **9/10**. Det som gjenstår er å teste tilkoblingen mot ekte TV-er
   - Totalt i Node: `npm run verify` **153/153**.
 - Kotlin: ny `LgStabilityLiveTest` med falsk LG-TV over ekte WebSocket. Den dekker pekersocket lukket av TV-en, en TV som slutter å svare og kobles til på nytt, navigasjon som ikke kan åpnes, og URL-omskriving. Kotlin har **44/44**.
 - `npm run check:ui`: **146/146**, uendret grensesnitt bortsett fra det nye tipset.
+
+## Runde 15: rolig design (3.2.0)
+**Brukerens ønske:** Et mer elegant og ryddig design. Tre forslag ble laget som skisser oppå den ekte appen: A (rolig), B (klassisk fjernkontroll) og C (lys). Brukeren valgte **A**.
+
+### Hva som var urolig
+| # | Funn |
+|---|---|
+| 1 | Hver knapp og flate hadde egen ramme, så fjernkontrollen så travel ut. |
+| 2 | Mange sterke farger konkurrerte: glødende OK, rød strømknapp, glans og skygge på app-flisene. |
+| 3 | TV-navnet lå i en liten boks og var ikke en tydelig overskrift. |
+| 4 | Ulike bakgrunner (blålig glød på tilkoblingsskjermen og en annen glød bak appen). |
+
+### Utbedring (gjelder alle skjermer)
+1. **Ingen rammer rundt fylte flater.** Flatene skilles med tone. `--edge` er gjennomsiktig, så rammene kan slås på igjen ett sted. Inndatafelt beholder rammen (`--line`).
+2. **Nytt token `--control`** (`#17171c`) for knapper og felt på fjernkontrollen, litt lysere enn bakgrunnen (`#0b0b0e`).
+3. **TV-navnet er en overskrift** (19 px, ekstra fet) med «type · status» under.
+4. **Nøytral strømknapp** med dempet rødt symbol.
+5. **Flat OK-knapp** i aksentfargen, uten glød. Pilene er dempet (`#8b8b95`), så OK er det eneste som trekker blikket.
+6. **App-flisene** har ingen glans eller skygge, og reservefargen (forbokstaver) er dempet med `color-mix`. Uten støtte for `color-mix` brukes den vanlige fargen. Ekte ikoner fra TV-en dekker flisen som før.
+7. **Rolig bakgrunn** overalt, også på tilkoblingsskjermen. Fanelinjen har ingen strek over.
+8. **Primærknapper** er flate i aksentfargen. Statuslinjens farge (manifest, `theme-color` og Android) er oppdatert.
+
+### Kontrast (WCAG)
+| Par | Forhold |
+|---|---|
+| Knappetekst `#d6d6dc` på `--control` | 12,3:1 |
+| Dempet tekst `#a1a1ab` på `--control` | 7,0:1 |
+| Piler `#8b8b95` på platen (ikon, krav 3:1) | 5,5:1 |
+| Strømsymbol `#f0a0a0` på `--control` | 8,7:1 |
+| Hvit OK på aksent | 5,0:1 |
+
+### Verifisert
+- `npm run check:ui`: **146/146**. Alle TV-typer, størrelser og tilstander er sjekket: ingen overlapping, ingen rulling, knapper på minst 40 px.
+- `npm run verify`: **153/153**.
+- Skjermbilder av alle skjermene er gjennomgått. Et utvalg ligger i `docs/revisjon/runde15/`.
