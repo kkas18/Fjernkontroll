@@ -51,7 +51,7 @@ test('service worker-cachen følger versjonen i package.json', () => {
   const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
   const sw = fs.readFileSync('public/sw.js', 'utf8');
   assert.match(sw, new RegExp(`const CACHE = 'fjern-${version.replace(/\./g, '\\.')}';`));
-  for (const file of ['app.js', 'logic.js', 'style.css']) assert.ok(sw.includes(`'/${file}'`), `${file} er forhåndslagret`);
+  for (const file of ['app.js', 'logic.js', 'style.css', 'theme.js']) assert.ok(sw.includes(`'/${file}'`), `${file} er forhåndslagret`);
 });
 
 // Applisten fra brukerens LG-TV (runde 3).

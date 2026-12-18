@@ -691,3 +691,59 @@ Skår etter: **9/10**. Det som gjenstår er å teste tilkoblingen mot ekte TV-er
 - `npm run check:ui`: **146/146**. Alle TV-typer, størrelser og tilstander er sjekket: ingen overlapping, ingen rulling, knapper på minst 40 px.
 - `npm run verify`: **153/153**.
 - Skjermbilder av alle skjermene er gjennomgått. Et utvalg ligger i `docs/revisjon/runde15/`.
+
+## Runde 16: lys modus, volumknapper og innstillinger (3.3.0)
+**Brukerens ønske:** Bygg videre med forslagene fra runde 15: lys modus som følger telefonen, telefonens volumknapper til TV-volum og stor tekst. Gjør designet så elegant og brukervennlig som mulig.
+
+### Plan
+1. **Lys og mørk modus:**
+   - Alle hardkodede farger er gjort om til tokens, og det lyse temaet er et eget sett med tokens.
+   - Temaet settes før skjermen tegnes, så den ikke blinker.
+   - I Android-appen følger systemlinjene temaet.
+2. **Volumknappene på telefonen** styrer TV-en i Android-appen, men bare når det gir mening.
+3. **Stor tekst og knapper** kan velges, og ingenting skal overlappe.
+4. **Innstillinger** samlet bak tannhjulet øverst.
+5. **Tester:** temalogikk, Android-grensesnittet, kontrast målt i nettleseren for begge temaer, og oppsettet med stor tekst i alle størrelser.
+
+### Utbedring
+1. **Tema** (`public/theme.js`, lastes i `<head>`):
+   - «Automatisk» følger telefonen. Android-appen spør telefonen direkte (`systemDark`), og nettleseren bruker `prefers-color-scheme`. Bytter telefonen tema mens appen er åpen, følger appen etter.
+   - «Lyst» og «Mørkt» er faste valg.
+   - Det lyse temaet har hvite flater med svake kanter (`--edge`), så knappene skiller seg fra den lyse bakgrunnen. Platen og berøringsflaten har en myk skygge.
+   - `theme-color` følger temaet.
+   - **Android:** Bakgrunn, statuslinje og navigasjonsfelt får temaets farge, med mørke ikoner på lyst tema. Fra Android 15 tegnes appen under linjene, og da synes rammens farge der. Siste tema huskes, så appen starter i riktig farge.
+2. **Volumknappene** (Android):
+   - `MainActivity.dispatchKeyEvent` fanger volum opp og ned når grensesnittet har slått det på. Det skjer når innstillingen er på, en TV er valgt og «Koble til TV» er lukket. Ellers styrer knappene telefonen som vanlig.
+   - Både trykk og slipp fanges, så telefonens volumpanel ikke vises. Holdes knappen inne, gjentas trykket.
+   - Trykket sendes til `window.__fjernHardwareKey`, som bruker samme vei som volumknappen på skjermen (tilbakemelding og feilmelding).
+3. **Stor tekst og knapper:** `data-size="large"` gir større skrift i hele appen og større trykkflater (`--tap` 48 px, og `--ctl` 56 px på høye skjermer).
+4. **Innstillinger** (tannhjul ved strømknappen): Utseende, Stor tekst og knapper, Volumknappene styrer TV-en (bare i Android-appen), Vibrasjon ved trykk, feilsøkingslogg og versjon. Hver innstilling er én stor trykkflate.
+5. **Finpuss:**
+   - Valgt alternativ i segmenterte valg vises med aksentfarge, som aktiv fane og påslått bryter.
+   - TV-ens menyknapp under «Mer» heter nå «TV-meny», så den ikke forveksles med appens Innstillinger.
+
+### Kontrast (målt automatisk i `ui-check`, begge temaer)
+- Laveste verdi i begge temaer er hvit OK på aksent med **4,95:1**. Kravet er 4,5:1 for tekst og 3:1 for ikoner.
+- Lyst tema:
+  - tekst 5,4–17:1
+  - dempet tekst 5,4–6,3:1
+  - piler 4,7:1
+  - strøm 5,0:1
+  - feltkanter 3,4:1
+  - «Spilles nå» (mørkere grønn, `#08794f`) over 4,5:1
+
+### Verifisert
+- `npm run verify`: **161/161**, med 8 nye tester for `theme.js`:
+  - Automatisk, faste valg, stor tekst og ødelagte innstillinger.
+  - Systembytte i nettleseren og i Android, ett kall per bytte.
+  - Eldre app uten temastøtte.
+- `npm run check:ui`: **217/217**, kjørt med både mørk og lys telefon (`UI_SCHEME=light`). Nytt i testen:
+  - Stor tekst i alle TV-typer og størrelser, også med merknad.
+  - Kontrast i begge temaer og i Innstillinger.
+  - Automatisk tema og bytte underveis.
+  - Valg som huskes etter omlasting.
+  - Vibrasjon av og på.
+  - Feilsøkingslogg fra Innstillinger.
+  - Et falskt Android-grensesnitt: tema mot systemlinjene, og volumknappene på, av og på «Koble til TV», med volum opp sendt til TV-en.
+- Skjermbilder ligger i `docs/revisjon/runde16/` (`oversikt.png` viser lyst og mørkt tema, Innstillinger og stor tekst).
+- Kotlin: **44/44**. `NativeBridge.kt` kompileres nå også lokalt, med små stand-ins for WebView. `MainActivity` bygges i CI.

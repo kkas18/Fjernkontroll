@@ -150,6 +150,9 @@ const VARIANTS = [
   { name: 'full', favorites: 9, nowPlaying: true },
   { name: 'frakoblet', favorites: 9, notice: true, nowPlaying: true },
   { name: 'berøring', favorites: 9, touch: true },
+  // Stor tekst og knapper (Innstillinger): verste tilfelle med full rad, «Spilles nå» og merknad.
+  { name: 'stor', favorites: 9, nowPlaying: true, settings: { large: true } },
+  { name: 'stor+frakobl', favorites: 9, notice: true, nowPlaying: true, settings: { large: true } },
 ];
 
 function measure() {
@@ -213,17 +216,39 @@ const check = (ok, text) => {
 };
 
 // Åpner appen med en lagret TV (eller ingen, for første oppstart).
-async function open(sc = {}, { type = 'lg', favorites = 4, width = 360, height = 780, saved = true, touch = false, scale = 1 } = {}) {
+// Etterligner Android-appens FjernAndroid-grensesnitt: API-kallene går til den falske broen, og kallene
+// til systemlinjer og volumknapper registreres i window.__nativeCalls.
+function nativeStub({ systemDark }) {
+  window.__nativeCalls = [];
+  window.FjernAndroid = {
+    request(id, route, body) {
+      fetch(`/api/${route}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body } : {})
+        .then(async (response) => window.__fjernNative(id, { status: response.status, body: await response.json().catch(() => ({})) }));
+    },
+    voiceAvailable: () => false,
+    voice() {},
+    version: () => '3.3.0',
+    systemDark: () => systemDark,
+    setTheme: (dark) => window.__nativeCalls.push(['setTheme', dark]),
+    setVolumeKeys: (on) => window.__nativeCalls.push(['setVolumeKeys', on]),
+  };
+}
+
+// UI_SCHEME=light kjører hele testen (og skjermbildene) med lyst tema på telefonen («Automatisk» blir lyst).
+const DEFAULT_SCHEME = process.env.UI_SCHEME === 'light' ? 'light' : 'dark';
+async function open(sc = {}, { type = 'lg', favorites = 4, width = 360, height = 780, saved = true, touch = false, scale = 1, settings = null, native = null, colorScheme = DEFAULT_SCHEME } = {}) {
   scenario = { ...sc };
   bridge = saved
     ? { device: { type, host: HOST, name: 'Stue' }, ready: true, code: null, state: 'Tilkoblet' }
     : { device: null, ready: false, code: null, state: 'Ingen TV valgt.' };
   if (saved && type === 'androidtv') scenario.paired = true;
   calls.length = 0;
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme });
   page.errors = [];
   page.on('pageerror', (error) => page.errors.push(String(error)));
-  await page.addInitScript(({ type, favorites, ids, saved, touch, host }) => {
+  if (native) await page.addInitScript(nativeStub, native);
+  await page.addInitScript(({ type, favorites, ids, saved, touch, host, settings }) => {
+    if (settings) localStorage.setItem('fjern-settings', JSON.stringify(settings));
     if (saved) {
       localStorage.setItem('fjern-devices', JSON.stringify([{ type, host, name: 'Stue' }]));
       localStorage.setItem('fjern-selected', JSON.stringify(`${type}:${host}`));
@@ -231,7 +256,7 @@ async function open(sc = {}, { type = 'lg', favorites = 4, width = 360, height =
     }
     localStorage.setItem('fjern-yt-recent', JSON.stringify(['lofi', 'nrk nyheter']));
     if (touch) localStorage.setItem('fjern-pad-mode', JSON.stringify('touch'));
-  }, { type, favorites, ids: APPS.map((app) => app.id), saved, touch, host: HOST });
+  }, { type, favorites, ids: APPS.map((app) => app.id), saved, touch, host: HOST, settings });
   await page.goto(base);
   await page.waitForTimeout(600);
   return page;
@@ -259,7 +284,7 @@ try {
   for (const type of Object.keys(CAPS)) {
     for (const variant of VARIANTS) {
       for (const [width, height] of SIZES) {
-        const page = await open({ notice: false }, { type, favorites: variant.favorites, width, height, touch: variant.touch });
+        const page = await open({ notice: false }, { type, favorites: variant.favorites, width, height, touch: variant.touch, settings: variant.settings });
         const steps = [];
         if (variant.nowPlaying) {
           try {
@@ -276,7 +301,7 @@ try {
         problems.unshift(...steps);
         if (page.errors.length) problems.push(`JS-feil: ${page.errors.join('; ')}`);
         checks += 1;
-        const label = `${type.padEnd(9)} ${variant.name.padEnd(9)} ${`${width}×${height}`.padEnd(8)}`;
+        const label = `${type.padEnd(9)} ${variant.name.padEnd(12)} ${`${width}×${height}`.padEnd(8)}`;
         if (problems.length) {
           failures += 1;
           console.log(`✗ ${label} ${problems.join(' · ')}`);
@@ -528,6 +553,151 @@ try {
   await page.waitForTimeout(3000);
   check(routes('disconnect').length === 1, 'fjern TV i bruk: broen kobles fra');
   check(await visible(page, '#connectView') && !(await visible(page, '#remote')), 'fjern TV i bruk: «Koble til TV» vises, og TV-en kommer ikke tilbake');
+  await page.close();
+
+  // ---------- 4. Innstillinger, tema og Android-grensesnittet ----------
+  const theme = (page) => page.evaluate(() => document.documentElement.dataset.theme);
+  // Kontrast (WCAG) målt i nettleseren: tekst ≥ 4,5:1, ikoner ≥ 3:1, mot den faktiske bakgrunnen.
+  const CONTRAST = [
+    { name: 'TV-navn', sel: '.tv-pill-name', min: 4.5 },
+    { name: 'TV-status', sel: '.tv-pill-meta', min: 4.5 },
+    { name: 'knappetekst', sel: '.ctl span', min: 4.5 },
+    { name: 'VOL-etikett', sel: '.rocker-label', min: 4.5 },
+    { name: 'appnavn', sel: '.fav-label', min: 4.5 },
+    { name: 'fane', sel: '.tab:not([aria-current])', min: 4.5 },
+    { name: 'valgt fane', sel: '.tab[aria-current]', min: 4.5 },
+    { name: '«Spilles nå»', sel: '.nowbar-text small', min: 4.5 },
+    { name: 'OK', sel: '.ok', min: 4.5 },
+    { name: 'piler', sel: '.dir', min: 3 },
+    { name: 'strøm', sel: '#powerOpen', min: 3 },
+    { name: 'tannhjul', sel: '#settingsOpen', min: 3 },
+  ];
+  function measureContrast(checks) {
+    const parse = (value) => {
+      const match = /rgba?\(([^)]+)\)/.exec(value);
+      if (!match) return null;
+      const [r, g, b, a = 1] = match[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+      return { r, g, b, a };
+    };
+    const over = (top, bottom) => ({ r: top.r * top.a + bottom.r * (1 - top.a), g: top.g * top.a + bottom.g * (1 - top.a), b: top.b * top.a + bottom.b * (1 - top.a), a: 1 });
+    const background = (element) => {
+      const layers = [];
+      for (let node = element; node; node = node.parentElement) {
+        const color = parse(getComputedStyle(node).backgroundColor);
+        if (color && color.a > 0) {
+          layers.push(color);
+          if (color.a >= 1) break;
+        }
+      }
+      let base = layers.at(-1)?.a >= 1 ? layers.pop() : { r: 255, g: 255, b: 255, a: 1 };
+      while (layers.length) base = over(layers.pop(), base);
+      return base;
+    };
+    const lum = ({ r, g, b }) => {
+      const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    return checks.map(({ name, sel, min }) => {
+      const element = document.querySelector(sel);
+      if (!element || !element.getClientRects().length) return { name, missing: true };
+      const bg = background(element);
+      let fg = parse(getComputedStyle(element).color);
+      if (fg.a < 1) fg = over(fg, bg);
+      const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+      const value = (hi + 0.05) / (lo + 0.05);
+      return { name, min, value: Math.round(value * 100) / 100 };
+    });
+  }
+  for (const mode of ['dark', 'light']) {
+    page = await open({}, { favorites: 4, settings: { theme: mode }, colorScheme: mode === 'dark' ? 'light' : 'dark', scale: shots ? 2 : 1 });
+    check(await theme(page) === mode, `fast valg «${mode === 'dark' ? 'Mørkt' : 'Lyst'}» gjelder uansett telefonens tema`);
+    await playSomething(page);
+    const results = await page.evaluate(measureContrast, CONTRAST);
+    const missing = results.filter((r) => r.missing).map((r) => r.name);
+    const weak = results.filter((r) => !r.missing && r.value < r.min).map((r) => `${r.name} ${r.value}:1`);
+    const lowest = results.filter((r) => !r.missing).sort((a, b) => a.value / a.min - b.value / b.min)[0];
+    check(!missing.length && !weak.length, `kontrast i ${mode === 'dark' ? 'mørkt' : 'lyst'} tema: ${weak.length ? `for svak: ${weak.join(', ')}` : missing.length ? `mangler: ${missing.join(', ')}` : `alt over kravet (lavest: ${lowest.name} ${lowest.value}:1)`}`);
+    await page.click('#settingsOpen');
+    await page.waitForTimeout(250);
+    const sheet = await page.evaluate(measureContrast, [
+      { name: 'innstilling', sel: '.setting-text strong', min: 4.5 },
+      { name: 'forklaring', sel: '.setting-text small', min: 4.5 },
+      { name: 'valg', sel: '#settingsSheet .segmented span', min: 4.5 },
+    ]);
+    check(sheet.every((r) => !r.missing && r.value >= r.min), `kontrast i Innstillinger (${mode}): ${sheet.map((r) => `${r.name} ${r.value}:1`).join(', ')}`);
+    await shot(page, `30-innstillinger-${mode === 'dark' ? 'morkt' : 'lyst'}`);
+    await page.close();
+  }
+
+  // «Automatisk» følger telefonen, også når den bytter mens appen er åpen.
+  page = await open({}, { colorScheme: 'light', scale: shots ? 2 : 1 });
+  check(await theme(page) === 'light', 'Automatisk: lyst når telefonen er lys');
+  check(await page.evaluate(() => document.querySelector('meta[name="theme-color"]').content) === '#f4f4f7', 'statuslinjen i nettleseren får lys farge');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(100);
+  check(await theme(page) === 'dark', 'Automatisk: bytter til mørkt når telefonen bytter');
+  await page.click('#settingsOpen');
+  await page.waitForTimeout(250);
+  check(await page.isChecked('input[name="theme"][value="auto"]'), 'Innstillinger: «Automatisk» er valgt som standard');
+  check(!(await visible(page, '#setVolumeKeys')), 'nettversjonen viser ikke volumknapp-valget (bare Android-appen)');
+  await page.click('label:has(input[name="theme"][value="light"])');
+  check(await theme(page) === 'light', 'Lyst velges i Innstillinger');
+  await page.click('label.setting:has(#setLarge)');
+  check(await page.evaluate(() => document.documentElement.dataset.size) === 'large', 'Stor tekst og knapper slås på');
+  await page.reload();
+  await page.waitForTimeout(600);
+  check(await theme(page) === 'light' && await page.evaluate(() => document.documentElement.dataset.size) === 'large', 'valgene huskes til neste gang (og gjelder før siden tegnes)');
+  const large = await page.evaluate(measure);
+  check(!large.problems.length, `stor tekst: ingen overlapping eller små knapper (${large.problems.join(' · ') || large.pad})`);
+  await shot(page, '31-lyst-stor-tekst');
+  // Vibrasjon kan slås av.
+  await page.evaluate(() => { window.__vib = []; navigator.vibrate = (pattern) => { window.__vib.push(pattern); return true; }; });
+  await page.click('.ctl[data-key="Home"]');
+  check(await page.evaluate(() => window.__vib.length) > 0, 'vibrasjon ved trykk som standard');
+  await page.click('#settingsOpen');
+  await page.waitForTimeout(250);
+  await page.click('label.setting:has(#setHaptics)');
+  await page.click('[data-close="settingsSheet"]');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.__vib = []; });
+  await page.click('.ctl[data-key="Home"]');
+  check(await page.evaluate(() => window.__vib.length) === 0, 'vibrasjon av: ingen vibrasjon ved trykk');
+  await page.click('#settingsOpen');
+  await page.waitForTimeout(250);
+  await page.click('#settingsDiag');
+  await page.waitForTimeout(300);
+  check(await visible(page, '#diagDialog'), 'feilsøkingsloggen åpnes fra Innstillinger');
+  check(page.errors.length === 0, `ingen JS-feil i Innstillinger${page.errors.length ? `: ${page.errors.join('; ')}` : ''}`);
+  await page.close();
+
+  // Android-appen: systemlinjer følger temaet, og volumknappene styrer TV-en mens en TV er valgt.
+  page = await open({}, { native: { systemDark: false }, colorScheme: 'dark' });
+  const nativeCalls = () => page.evaluate(() => window.__nativeCalls);
+  const last = async (name) => (await nativeCalls()).filter(([n]) => n === name).at(-1)?.[1];
+  check(await page.evaluate(() => document.documentElement.dataset.platform) === 'android', 'Android: appen kjører via FjernAndroid');
+  check(await theme(page) === 'light' && await last('setTheme') === false, 'Android: «Automatisk» følger telefonen (lys), og systemlinjene får lys farge');
+  check(await last('setVolumeKeys') === true, 'Android: volumknappene styrer TV-en når en TV er valgt');
+  calls.length = 0;
+  check(await page.evaluate(() => window.__fjernHardwareKey('VolumeUp')), 'Android: volumknappen tas imot');
+  await page.waitForTimeout(150);
+  check(routes('command').at(-1)?.body.key === 'VolumeUp', 'Android: volum opp på telefonen gir volum opp på TV-en');
+  await page.evaluate(() => window.__fjernSystemTheme(true));
+  check(await theme(page) === 'dark' && await last('setTheme') === true, 'Android: telefonen bytter til mørkt, og appen følger etter');
+  await page.click('#settingsOpen');
+  await page.waitForTimeout(250);
+  check(await visible(page, '#setVolumeKeys') && await page.isChecked('#setVolumeKeys'), 'Android: volumknapp-valget vises og er på');
+  check((await page.textContent('#appVersion')) === 'Fjern 3.3.0', 'Android: versjonen vises i Innstillinger');
+  await page.click('label.setting:has(#setVolumeKeys)');
+  check(await last('setVolumeKeys') === false, 'Android: volumknappene kan slås av (telefonens volum igjen)');
+  await page.click('label.setting:has(#setVolumeKeys)');
+  check(await last('setVolumeKeys') === true, 'Android: og på igjen');
+  await page.click('[data-close="settingsSheet"]');
+  await page.waitForTimeout(300);
+  await page.click('#deviceButton');
+  await page.click('#addTv');
+  await page.waitForTimeout(400);
+  check(await last('setVolumeKeys') === false, 'Android: på «Koble til TV» styrer volumknappene telefonen');
+  check(page.errors.length === 0, `ingen JS-feil i Android-modus${page.errors.length ? `: ${page.errors.join('; ')}` : ''}`);
   await page.close();
 
   // Skjermbilder av fjernkontrollen i andre Galaxy-størrelser.

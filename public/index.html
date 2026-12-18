@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0e">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
+  <script src="/theme.js"></script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -82,7 +83,10 @@
         <span class="tv-pill-text"><span id="deviceName" class="tv-pill-name">Ingen TV</span><span id="deviceMeta" class="tv-pill-meta" hidden></span></span>
         <svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
       </button>
-      <button id="powerOpen" class="icon-btn power" type="button" aria-label="Strøm" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+      <div class="topbar-actions">
+        <button id="settingsOpen" class="icon-btn plain" type="button" aria-label="Innstillinger" aria-haspopup="dialog" aria-controls="settingsSheet"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
+        <button id="powerOpen" class="icon-btn power" type="button" aria-label="Strøm" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+      </div>
     </header>
 
     <div id="notice" class="notice" hidden>
@@ -274,6 +278,35 @@
     <button id="addTv" class="btn primary wide" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Legg til TV</span></button>
   </dialog>
 
+  <dialog id="settingsSheet" class="sheet" aria-labelledby="settingsTitle">
+    <div class="sheet-head">
+      <h2 id="settingsTitle">Innstillinger</h2>
+      <button class="icon-btn" type="button" data-close="settingsSheet" aria-label="Lukk"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <fieldset class="segmented three settings-group">
+      <legend>Utseende</legend>
+      <label><input type="radio" name="theme" value="auto"><span>Automatisk</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Lyst</span></label>
+      <label><input type="radio" name="theme" value="dark"><span>Mørkt</span></label>
+    </fieldset>
+    <label class="setting">
+      <span class="setting-text"><strong>Stor tekst og knapper</strong><small>Lettere å lese og å treffe.</small></span>
+      <input id="setLarge" class="switch" type="checkbox" role="switch">
+    </label>
+    <label class="setting android-only">
+      <span class="setting-text"><strong>Volumknappene styrer TV-en</strong><small>Telefonens volumknapper endrer TV-volumet mens appen er åpen.</small></span>
+      <input id="setVolumeKeys" class="switch" type="checkbox" role="switch">
+    </label>
+    <label class="setting">
+      <span class="setting-text"><strong>Vibrasjon ved trykk</strong><small>En liten bekreftelse når en knapp sendes.</small></span>
+      <input id="setHaptics" class="switch" type="checkbox" role="switch">
+    </label>
+    <div class="settings-foot">
+      <button id="settingsDiag" class="btn plain small" type="button">Vis feilsøkingslogg</button>
+      <span id="appVersion"></span>
+    </div>
+  </dialog>
+
   <dialog id="textDialog" class="sheet" aria-labelledby="textTitle">
     <form id="textForm" method="dialog" novalidate>
       <div class="sheet-head">
@@ -342,7 +375,7 @@
     <div class="more-grid">
       <button id="numOpen" type="button" class="more-key" data-cap="Num1"><svg class="icon" aria-hidden="true"><use href="#i-numpad"/></svg><span>123</span></button>
       <button id="inputOpen" type="button" class="more-key" data-cap="inputs"><svg class="icon" aria-hidden="true"><use href="#i-input"/></svg><span>Kilde</span></button>
-      <button type="button" class="more-key" data-key="Settings" data-cap="Settings" aria-label="TV-ens innstillinger"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Innstillinger</span></button>
+      <button type="button" class="more-key" data-key="Settings" data-cap="Settings" aria-label="TV-ens meny og innstillinger"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>TV-meny</span></button>
       <button id="textOpen" type="button" class="more-key"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Skriv på TV</span></button>
       <button type="button" class="more-key" data-key="Info" data-cap="Info"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Info</span></button>
       <button type="button" class="more-key" data-key="Guide" data-cap="Guide"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg><span>Programguide</span></button>
