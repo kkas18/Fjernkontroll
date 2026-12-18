@@ -40,6 +40,20 @@ const storage = {
   },
 };
 
+// Innstillinger (tannhjulet øverst). Tema og tekststørrelse brukes av theme.js allerede før siden tegnes.
+const SETTINGS_KEY = 'fjern-settings';
+const DEFAULT_SETTINGS = Object.freeze({ theme: 'auto', large: false, volumeKeys: true, haptics: true });
+// Bare kjente valg med riktig type tas med; ødelagte eller ukjente verdier gir standard.
+const settings = (() => {
+  const stored = storage.read(SETTINGS_KEY, {});
+  const valid = { ...DEFAULT_SETTINGS };
+  if (stored && typeof stored === 'object') {
+    if (['auto', 'light', 'dark'].includes(stored.theme)) valid.theme = stored.theme;
+    for (const key of ['large', 'volumeKeys', 'haptics']) if (typeof stored[key] === 'boolean') valid[key] = stored[key];
+  }
+  return valid;
+})();
+
 function persist() {
   storage.write('fjern-devices', state.saved);
   if (state.device) storage.write('fjern-selected', `${state.device.type}:${state.device.host}`);
@@ -163,7 +177,7 @@ function hideToast() {
 }
 
 function haptic(pattern = 10) {
-  navigator.vibrate?.(pattern);
+  if (settings.haptics) navigator.vibrate?.(pattern);
 }
 
 function emptyItem(text, tag = 'li') {
@@ -324,6 +338,7 @@ function render() {
   renderConnect();
   // Uten valgt TV er tilkoblingsskjermen det eneste som gir mening.
   if (!device && $('#connectView').hidden) openConnect();
+  syncVolumeKeys();
 }
 
 function switchView(view) {
@@ -621,6 +636,7 @@ function openConnect({ step = 'search' } = {}) {
   $('#connectView').hidden = false;
   showStep(step);
   renderConnect();
+  syncVolumeKeys();
   if (step === 'search') startScan();
 }
 
@@ -629,6 +645,7 @@ function closeConnect() {
   clearTimeout(connectState.doneTimer);
   connectState.step = null;
   $('#connectView').hidden = true;
+  syncVolumeKeys();
 }
 
 function showStep(step) {
@@ -1204,7 +1221,7 @@ $('#noticeAction').addEventListener('click', (event) => {
   else connect(state.device);
 });
 
-$('#diagOpen').addEventListener('click', async () => {
+async function openDiagnostics() {
   let text;
   try {
     const { about, lines } = await api('diagnostics');
@@ -1216,7 +1233,8 @@ $('#diagOpen').addEventListener('click', async () => {
   }
   $('#diagText').textContent = text;
   $('#diagDialog').showModal();
-});
+}
+$('#diagOpen').addEventListener('click', openDiagnostics);
 $('#diagCopy').addEventListener('click', async () => {
   const text = $('#diagText').textContent;
   try {
@@ -1602,6 +1620,59 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Android-tilbakeknappen: først åpent ark, så tilkoblingsskjermen, så tilbake til fjernkontrollen.
+// ---------- Innstillinger ----------
+
+function saveSettings(patch) {
+  Object.assign(settings, patch);
+  storage.write(SETTINGS_KEY, settings);
+  window.__fjernApplySettings?.(settings);
+  syncVolumeKeys();
+}
+
+function renderSettings() {
+  for (const input of $$('input[name="theme"]')) input.checked = input.value === settings.theme;
+  $('#setLarge').checked = settings.large;
+  $('#setVolumeKeys').checked = settings.volumeKeys;
+  $('#setHaptics').checked = settings.haptics;
+  let version = '';
+  try { version = native?.version?.() || ''; } catch { /* eldre app */ }
+  $('#appVersion').textContent = version ? `Fjern ${version}` : '';
+}
+
+$('#settingsOpen').addEventListener('click', () => {
+  renderSettings();
+  $('#settingsSheet').showModal();
+});
+$$('input[name="theme"]').forEach((input) => input.addEventListener('change', () => {
+  if (input.checked) saveSettings({ theme: input.value });
+}));
+$('#setLarge').addEventListener('change', (event) => saveSettings({ large: event.currentTarget.checked }));
+$('#setVolumeKeys').addEventListener('change', (event) => saveSettings({ volumeKeys: event.currentTarget.checked }));
+$('#setHaptics').addEventListener('change', (event) => {
+  saveSettings({ haptics: event.currentTarget.checked });
+  haptic(); // kjenn hvordan det blir
+});
+$('#settingsDiag').addEventListener('click', () => {
+  $('#settingsSheet').close();
+  openDiagnostics();
+});
+
+// Telefonens volumknapper (Android-appen): Android fanger dem bare når dette er slått på, en TV er valgt og
+// tilkoblingsskjermen er lukket. Ellers styrer knappene telefonens eget volum som vanlig.
+let volumeKeysOn = null;
+function syncVolumeKeys() {
+  const on = Boolean(settings.volumeKeys && state.device && $('#connectView').hidden);
+  if (on === volumeKeysOn) return;
+  volumeKeysOn = on;
+  try { native?.setVolumeKeys?.(on); } catch { /* eldre app uten volumknapper */ }
+}
+window.__fjernHardwareKey = (key) => {
+  if ((key !== 'VolumeUp' && key !== 'VolumeDown') || !state.device) return false;
+  haptic(6);
+  send(key, document.querySelector(`[data-key="${key}"]`));
+  return true;
+};
+
 window.__fjernBack = () => {
   const open = document.querySelector('dialog[open]');
   if (open) {
