@@ -797,6 +797,10 @@ Grunnlaget var skjermbilder av alle skjermer i begge temaer, og målt kontrast f
    - Linjen kan skjules per kilde, og valget huskes.
    - Tipset står også i «Finner du ikke TV-en?».
 3. Rettingene for funn 2–5.
+4. **Android TV: sending mot en forbindelse boksen nettopp lukket** (`AndroidTv.kt`). Boksen kan lukke forbindelsen, for eksempel på en `market://`-lenke. Sendte appen noe før lesetråden merket det, slapp en rå `SocketException` ut. Den viste seg som en ustabil test i CI.
+   - Nå lukker appen forbindelsen selv og kobler til igjen. Brukeren får «Forbindelsen falt ut. Kobler til igjen …».
+   - Under «åpne app» regnes lenken som «forbindelsen falt». Neste lenke prøves først når den nye forbindelsen er åpen.
+   - Regresjonstesten bruker en falsk boks som holder sin side åpen, så feilen fanges hver gang uten rettingen.
 
 ### Skår etter (3.4.0)
 | Område | Skår | Endring |
