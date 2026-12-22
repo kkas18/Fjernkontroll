@@ -148,7 +148,10 @@ class Bridge(
         } else {
             // Appen spør om status hvert 2,5 s mens den er åpen: da sjekkes også at forbindelsen lever.
             lg.keepAlive()
+            // Hvilken kilde TV-en viser (HDMI-boks), så appen kan forklare hvorfor knappene går til TV-en.
+            lg.refreshSource()
             result.put("ready", lg.ready).put("state", lg.status).put("code", lg.code ?: JSONObject.NULL)
+                .put("source", lg.source?.toJson() ?: JSONObject.NULL)
         }
     }
 

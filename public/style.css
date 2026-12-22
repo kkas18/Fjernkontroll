@@ -358,7 +358,8 @@ use[href="#i-play"], use[href="#i-rewind"], use[href="#i-forward"] { fill: curre
 /* Pilene er dempet (5,5:1 mørkt, 4,7:1 lyst), så OK er det eneste som trekker blikket. */
 .dir { position: absolute; inset: 0; border: 0; background: none; display: flex; align-items: center; justify-content: center; color: var(--dir); transition: background-color var(--press), color var(--press); }
 .dir:active { background: var(--overlay); color: var(--text); }
-.dir:focus-visible { outline: none; background: var(--press-tint); }
+/* Fokus (tastatur/skjermleser) på en kakebit: tydelig aksentflate, siden en ring ville blitt klippet. */
+.dir:focus-visible { outline: none; background: var(--accent-soft); color: var(--accent-text); }
 .dir .icon { width: 21px; height: 21px; stroke-width: 2.2; }
 .dir.up { clip-path: polygon(50% 50%, 0 0, 100% 0); align-items: flex-start; padding-top: 8%; }
 .dir.down { clip-path: polygon(50% 50%, 0 100%, 100% 100%); align-items: flex-end; padding-bottom: 8%; }
@@ -452,6 +453,8 @@ use[href="#i-play"], use[href="#i-rewind"], use[href="#i-forward"] { fill: curre
 .rocker button:last-of-type { justify-content: flex-end; padding-right: 14px; }
 .rocker button .icon { width: 18px; height: 18px; }
 .rocker button:active { background: var(--surface-3); }
+/* Vippebryteren klipper innholdet (runde hjørner), så fokusringen tegnes på innsiden. */
+.rocker button:focus-visible { outline-offset: -3px; }
 .rocker.is-unused { visibility: hidden; }
 .rocker-label { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); }
 /* Smale telefoner (under 360 px): bare ikon på menyknappene, teksten blir skjermlesernavn. */
@@ -959,3 +962,25 @@ form > .btn { width: 100%; margin-top: var(--s-4); }
 .switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .settings-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-top: var(--s-2); color: var(--muted); font-size: var(--t-xs); }
 .settings-foot .btn { padding: 0; min-height: 44px; }
+
+/* ---------- Kilde (TV-boks via HDMI) ---------- */
+/* Rolig infolinje på fjernkontrollen når TV-en viser en HDMI-kilde; kan skjules per kilde. */
+.source-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 52px;
+  padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-m);
+  background: var(--control);
+}
+.source-hint > .icon { flex: none; width: 20px; height: 20px; color: var(--accent-text); }
+.source-hint-text { flex: 1; min-width: 0; margin: 0; display: grid; line-height: 1.25; }
+.source-hint-text strong { font-size: var(--t-s); font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-hint-text span { font-size: var(--t-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-hint .btn.small { flex: none; }
+.source-hint .icon-btn { flex: none; color: var(--muted); }
+.sheet-lead { margin: 0 0 var(--s-3); color: var(--muted); font-size: var(--t-s); }
+.source-steps { margin: 0 0 var(--s-3); padding-left: 1.3em; display: grid; gap: var(--s-2); font-size: var(--t-s); line-height: 1.45; }

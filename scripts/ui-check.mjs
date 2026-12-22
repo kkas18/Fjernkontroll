@@ -49,6 +49,7 @@ const CAPS = {
   samsung: { playPause: 'single', channels: true, powerOn: true, apps: true, inputs: true, search: 'youtube', keys: KEYS },
   roku: { playPause: 'single', channels: false, powerOn: true, apps: true, inputs: true, search: 'youtube', keys: ['Info', 'Search'] },
 };
+const ALLENTE = { id: 'HDMI_2', name: 'Allente' };
 const FOUND = [
   { type: 'lg', host: '192.168.1.60', name: 'LG OLED65C3' },
   { type: 'androidtv', host: '192.168.1.61', name: 'Telia TV-boks' },
@@ -64,7 +65,7 @@ const statusOf = () => {
   const { device } = bridge;
   if (!device) return { device: null, ready: false, state: 'Ingen TV valgt.' };
   if (scenario.notice) return { device, ready: false, state: 'Forbindelsen falt ut. Kobler til igjen …', code: 'unreachable', capabilities: CAPS[device.type] };
-  return { device, ready: bridge.ready, state: bridge.state, code: bridge.code, capabilities: scenario.caps || CAPS[device.type] };
+  return { device, ready: bridge.ready, state: bridge.state, code: bridge.code, source: bridge.ready ? scenario.source ?? null : null, capabilities: scenario.caps || CAPS[device.type] };
 };
 function handleApi(route, body, res) {
   const json = (data, status = 200) => {
@@ -153,10 +154,13 @@ const VARIANTS = [
   // Stor tekst og knapper (Innstillinger): verste tilfelle med full rad, «Spilles nå» og merknad.
   { name: 'stor', favorites: 9, nowPlaying: true, settings: { large: true } },
   { name: 'stor+frakobl', favorites: 9, notice: true, nowPlaying: true, settings: { large: true } },
+  // LG viser en HDMI-kilde (f.eks. Allente-boks): infolinjen tar plass, også med stor tekst.
+  { name: 'kilde', favorites: 9, nowPlaying: true, source: true, only: 'lg' },
+  { name: 'kilde+stor', favorites: 9, nowPlaying: true, source: true, only: 'lg', settings: { large: true } },
 ];
 
 function measure() {
-  const regions = ['.topbar', '#notice', '#apps', '#nowHome', '.pad-area', '.controls', '#tabbar'];
+  const regions = ['.topbar', '#notice', '#apps', '#nowHome', '#sourceHint', '.pad-area', '.controls', '#tabbar'];
   const boxes = regions.map((sel) => {
     const el = document.querySelector(sel);
     if (!el || el.closest('[hidden]') || !el.getClientRects().length) return null;
@@ -283,8 +287,9 @@ try {
   // ---------- 1. Oppsett ----------
   for (const type of Object.keys(CAPS)) {
     for (const variant of VARIANTS) {
+      if (variant.only && variant.only !== type) continue;
       for (const [width, height] of SIZES) {
-        const page = await open({ notice: false }, { type, favorites: variant.favorites, width, height, touch: variant.touch, settings: variant.settings });
+        const page = await open({ notice: false, source: variant.source ? ALLENTE : null }, { type, favorites: variant.favorites, width, height, touch: variant.touch, settings: variant.settings });
         const steps = [];
         if (variant.nowPlaying) {
           try {
@@ -668,6 +673,61 @@ try {
   await page.waitForTimeout(300);
   check(await visible(page, '#diagDialog'), 'feilsøkingsloggen åpnes fra Innstillinger');
   check(page.errors.length === 0, `ingen JS-feil i Innstillinger${page.errors.length ? `: ${page.errors.join('; ')}` : ''}`);
+  await page.close();
+
+  // TV-boks via HDMI (LG): kilden vises, en rolig linje forklarer hvorfor knappene går til TV-en, og
+  // hjelpen viser hvordan boksen styres (SIMPLINK). «Det virker» og «Skjul» huskes per kilde.
+  page = await open({ source: ALLENTE }, { scale: shots ? 2 : 1 });
+  check(await visible(page, '#sourceHint') && (await page.textContent('#sourceName')) === 'TV-en viser Allente', 'HDMI-kilde: linjen «TV-en viser Allente» vises på fjernkontrollen');
+  check((await page.textContent('#deviceMeta')) === 'LG webOS · Allente', 'HDMI-kilde: TV-statusen øverst viser kilden');
+  const sourceContrast = await page.evaluate(measureContrast, [
+    { name: 'kilde', sel: '.source-hint-text strong', min: 4.5 },
+    { name: 'forklaring', sel: '.source-hint-text span', min: 4.5 },
+    { name: 'HDMI-ikon', sel: '.source-hint > .icon', min: 3 },
+  ]);
+  check(sourceContrast.every((r) => !r.missing && r.value >= r.min), `HDMI-kilde: kontrast i linjen (${sourceContrast.map((r) => `${r.name} ${r.value}:1`).join(', ')})`);
+  await shot(page, '40-kilde-linje');
+  await page.click('#sourceHelp');
+  await page.waitForTimeout(300);
+  check(await visible(page, '#sourceSheet') && /Allente/.test(await page.textContent('#sourceLead')) && /SIMPLINK/.test(await page.textContent('#sourceSheet')), 'hjelpen forklarer SIMPLINK for akkurat denne kilden');
+  await shot(page, '41-kilde-hjelp');
+  await page.click('#sourceWorks');
+  await page.waitForTimeout(400);
+  check(!(await visible(page, '#sourceSheet')) && !(await visible(page, '#sourceHint')), '«Det virker» lukker hjelpen og skjuler linjen');
+  await page.reload();
+  await page.waitForTimeout(700);
+  check(!(await visible(page, '#sourceHint')), 'skjult kilde forblir skjult etter omstart');
+  scenario.source = { id: 'HDMI_1', name: 'HDMI 1' };
+  await page.waitForTimeout(2800);
+  check(await visible(page, '#sourceHint') && (await page.textContent('#sourceName')) === 'TV-en viser HDMI 1', 'en annen kilde får sin egen forklaring');
+  await page.click('#sourceDismiss');
+  check(!(await visible(page, '#sourceHint')), '«Skjul» fjerner linjen for kilden');
+  scenario.source = null;
+  await page.waitForTimeout(2800);
+  check((await page.textContent('#deviceMeta')) === 'LG webOS · Tilkoblet', 'tilbake på en app: statusen viser «Tilkoblet» igjen');
+  scenario.source = { id: 'HDMI_3', name: 'HDMI 3' };
+  await page.waitForTimeout(2800);
+  await page.click('#sourceHelp');
+  await page.waitForTimeout(300);
+  await page.click('#sourceAddBox');
+  await page.waitForTimeout(400);
+  check(await visible(page, '#connectView'), '«Legg til boksen» åpner søket etter TV-er og bokser');
+  check(await page.evaluate(() => document.querySelector('#toast').getAttribute('role')) === 'status', 'meldinger leses rolig opp (role=status), uten å avbryte');
+  check(page.errors.length === 0, `ingen JS-feil med HDMI-kilde${page.errors.length ? `: ${page.errors.join('; ')}` : ''}`);
+  await page.close();
+
+  // Styring kan også velges i Innstillinger (ikke bare med den runde knappen i hjørnet).
+  page = await open({});
+  await page.click('#settingsOpen');
+  await page.waitForTimeout(250);
+  check(await page.isChecked('input[name="padMode"][value="dpad"]'), 'Innstillinger: «Piler» er valgt som standard');
+  await page.click('label:has(input[name="padMode"][value="touch"])');
+  await page.click('[data-close="settingsSheet"]');
+  await page.waitForTimeout(300);
+  check(await visible(page, '#touchpad'), 'Innstillinger: «Berøringsflate» slår på berøringsflaten');
+  await page.reload();
+  await page.waitForTimeout(600);
+  check(await visible(page, '#touchpad'), 'valget av styring huskes');
   await page.close();
 
   // Android-appen: systemlinjer følger temaet, og volumknappene styrer TV-en mens en TV er valgt.

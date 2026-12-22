@@ -31,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class LgStabilityLiveTest {
     private class FakeLg(var pointerPath: String = "ws://127.0.0.1:3000/pointer") {
         @Volatile var silent = false
+        @Volatile var foreground = "com.webos.app.livetv"
         val controls = CopyOnWriteArrayList<WebSocket>()
         val pointers = CopyOnWriteArrayList<WebSocket>()
         val buttons = CopyOnWriteArrayList<String>()
@@ -54,8 +55,14 @@ class LgStabilityLiveTest {
                             }
                             val uri = message.optString("uri")
                             uris += uri
-                            val payload = if (uri.endsWith("getPointerInputSocket")) JSONObject().put("socketPath", pointerPath)
-                                else JSONObject().put("returnValue", true)
+                            val payload = when {
+                                uri.endsWith("getPointerInputSocket") -> JSONObject().put("socketPath", pointerPath)
+                                uri.endsWith("applicationManager/getForegroundAppInfo") -> JSONObject().put("appId", foreground)
+                                uri.endsWith("getExternalInputList") -> JSONObject().put("devices", org.json.JSONArray()
+                                    .put(JSONObject().put("id", "HDMI_1").put("label", "HDMI 1").put("appId", "com.webos.app.hdmi1"))
+                                    .put(JSONObject().put("id", "HDMI_2").put("label", "Allente").put("appId", "com.webos.app.hdmi2")))
+                                else -> JSONObject().put("returnValue", true)
+                            }
                             webSocket.send(JSONObject().put("type", "response").put("id", id).put("payload", payload).toString())
                         }
                     })
@@ -150,6 +157,31 @@ class LgStabilityLiveTest {
         } finally {
             lg.disconnect(); delay(100); tv.stop(); dir.deleteRecursively()
         }
+    }
+
+    @Test fun sourceShowsTheNameOfTheHdmiInputTheTvIsShowing() = runBlocking {
+        val tv = FakeLg().apply { start() }
+        val dir = Files.createTempDirectory("fjern").toFile()
+        val logs = CopyOnWriteArrayList<String>()
+        val lg = session(dir, logs)
+        try {
+            lg.connect("127.0.0.1")
+            assertTrue("klar: ${lg.status} $logs", waitFor(5000) { lg.ready })
+            tv.foreground = "com.webos.app.hdmi2"
+            lg.refreshSource()
+            assertTrue("kilden er Allente: ${lg.source} $logs", waitFor(3000) { lg.source == LgSession.Source("HDMI_2", "Allente") })
+            assertEquals("innganger til appen er uendret", listOf("HDMI 1", "Allente"), lg.inputs().map { it.name })
+        } finally {
+            lg.disconnect(); delay(100); tv.stop(); dir.deleteRecursively()
+        }
+    }
+
+    @Test fun describeSourceFollowsTheSameRulesAsNode() {
+        val inputs = listOf(LgSession.InputApp("com.webos.app.hdmi2", "HDMI_2", "Allente"))
+        assertEquals(LgSession.Source("HDMI_2", "Allente"), LgSession.describeSource("com.webos.app.hdmi2", inputs))
+        assertEquals(LgSession.Source("com.webos.app.hdmi3", "HDMI 3"), LgSession.describeSource("com.webos.app.hdmi3", inputs))
+        assertEquals("Ekstern kilde", LgSession.describeSource("com.webos.app.externalinput.component", emptyList())?.name)
+        listOf("netflix", "com.webos.app.livetv", "youtube.leanback.v4", "", null).forEach { assertEquals(null, LgSession.describeSource(it, inputs)) }
     }
 
     @Test fun pointerUrlsPreferEncryptedPortOnSecureTvs() {

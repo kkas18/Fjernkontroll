@@ -18,6 +18,9 @@ const fakeLg = {
   async powerOn(host) { calls.push(['lg-wake', host]); },
   async text(value) { calls.push(['lg-text', value]); },
   model: null,
+  source: null,
+  sourceRefreshes: 0,
+  refreshSource() { this.sourceRefreshes += 1; },
   async apps() { return [{ id: 'netflix', name: 'Netflix', system: false, color: null }]; },
   async inputs() { return [{ id: 'HDMI_1', name: 'HDMI 1', connected: true }]; },
   async switchInput(id) { calls.push(['lg-input', id]); },
@@ -360,6 +363,17 @@ test('LG: modellnavnet erstatter standardnavnet, men ikke et eget navn', async (
   assert.equal((await post('/api/connect', { device: { type: 'lg', host: '192.168.1.42', name: 'LG webOS · 192.168.1.42' } })).json.device.name, 'LG OLED55C14LB');
   assert.equal((await post('/api/connect', { device: { type: 'lg', host: '192.168.1.42', name: 'Soverom' } })).json.device.name, 'Soverom');
   fakeLg.model = null;
+});
+
+test('LG: status viser hvilken kilde TV-en viser (HDMI-boks), og ber økten om å oppdatere den', async () => {
+  await post('/api/connect', { device: { type: 'lg', host: '192.168.1.42', name: 'Stue' } });
+  const before = fakeLg.sourceRefreshes;
+  fakeLg.source = { id: 'HDMI_2', name: 'Allente' };
+  const status = await request('/api/status');
+  assert.deepEqual(status.json.source, { id: 'HDMI_2', name: 'Allente' });
+  assert.ok(fakeLg.sourceRefreshes > before, 'statuskallet driver oppdateringen');
+  fakeLg.source = null;
+  assert.equal((await request('/api/status')).json.source, null);
 });
 
 test('søk og innganger', async () => {
