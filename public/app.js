@@ -1567,7 +1567,9 @@ function renderNowPlaying() {
 }
 // Uten forbindelse kan «Spilles nå» ikke styre noe, og fjernkontrollen trenger plassen til merknaden.
 function showNowHome() {
-  $('#nowHome').hidden = !state.nowPlaying || !state.ready;
+  // Viser TV-en en HDMI-kilde (boks), går ikke YouTube-videoen lenger: da er «Spilles nå» misvisende,
+  // og plassen trengs til kildelinjen (testet på 320×568 i ui-check).
+  $('#nowHome').hidden = !state.nowPlaying || !state.ready || Boolean(state.source);
 }
 
 // Talesøk: Android-appen bruker telefonens talegjenkjenning; Chrome har sin egen.
