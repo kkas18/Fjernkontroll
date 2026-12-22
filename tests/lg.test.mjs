@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createKeyStore, createLgSession, LG_STATE, MANIFEST_REVISION, NO_WAKE, PERMISSIONS, pointerUrls, RECONNECT_DELAYS, registrationPayload } from '../lib/lg.mjs';
+import { createKeyStore, createLgSession, describeSource, LG_STATE, MANIFEST_REVISION, NO_WAKE, PERMISSIONS, pointerUrls, RECONNECT_DELAYS, registrationPayload, SOURCE_MS } from '../lib/lg.mjs';
 import { magicPacket, normalizeMac } from '../lib/wol.mjs';
 import { UserError } from '../lib/errors.mjs';
 
@@ -13,8 +13,9 @@ const TV_CERT = 'AA:BB:CC';
 
 // Etterligner en LG-TV: svarer på registrering, pekersocket og SSAP-kall.
 // silent: TV-en svarer ikke lenger (halvåpen forbindelse). failPointer: 'all' eller 'secure' pekersocketer feiler.
-function fakeTv({ failSecure = false, failAll = false, approve = true, muted = false, fingerprint = TV_CERT, pointerDenied = false, playState = null, failPointer = null } = {}) {
-  const flags = { silent: false };
+// foreground: appen eller inngangen TV-en viser (appId); foregroundDenied: TV-en oppgir ikke kilde.
+function fakeTv({ failSecure = false, failAll = false, approve = true, muted = false, fingerprint = TV_CERT, pointerDenied = false, playState = null, failPointer = null, foregroundDenied = false } = {}) {
+  const flags = { silent: false, foreground: 'com.webos.app.livetv' };
   const opened = [];
   const sockets = [];
   const sent = { control: [], pointer: [] };
@@ -47,8 +48,10 @@ function fakeTv({ failSecure = false, failAll = false, approve = true, muted = f
         { id: 'bad id!', title: 'Ugyldig' },
       ] } });
       else if (uri.endsWith('getExternalInputList')) reply({ type: 'response', id: message.id, payload: { devices: [
-        { id: 'HDMI_1', label: 'HDMI 1', connected: true }, { id: 'HDMI_2', label: 'PlayStation', connected: false }, { id: 'bad id!', label: 'x' },
+        { id: 'HDMI_1', label: 'HDMI 1', connected: true, appId: 'com.webos.app.hdmi1' }, { id: 'HDMI_2', label: 'PlayStation', connected: false, appId: 'com.webos.app.hdmi2' }, { id: 'bad id!', label: 'x' },
       ] } });
+      else if (uri.endsWith('applicationManager/getForegroundAppInfo') && foregroundDenied) reply({ type: 'error', id: message.id, error: '401 insufficient permissions' });
+      else if (uri.endsWith('applicationManager/getForegroundAppInfo')) reply({ type: 'response', id: message.id, payload: { appId: flags.foreground, returnValue: true } });
       else if (uri.endsWith('com.webos.media/getForegroundAppInfo') && !playState) reply({ type: 'error', id: message.id, error: '404 no such service' });
       else if (uri.endsWith('com.webos.media/getForegroundAppInfo')) reply({ type: 'response', id: message.id, payload: { foregroundAppInfo: [{ playState }] } });
       else if (uri.endsWith('getSystemInfo')) reply({ type: 'response', id: message.id, payload: { modelName: 'OLED55C14LB' } });
@@ -462,4 +465,71 @@ test('forbindelsen faller ut mens navigasjonen hentes: kobler til på nytt, ikke
   tv.flags.silent = false;
   await settle(60);
   assert.equal(lg.ready, true);
+});
+
+// ---------- Hvilken kilde TV-en viser (TV-boks via HDMI, f.eks. Allente) ----------
+
+test('kilde: HDMI-inngang får navnet brukeren har gitt den; apper og TV-kanaler gir ingen kilde', () => {
+  const inputs = [{ id: 'HDMI_2', name: 'Allente', appId: 'com.webos.app.hdmi2' }];
+  assert.deepEqual(describeSource('com.webos.app.hdmi2', inputs), { id: 'HDMI_2', name: 'Allente' });
+  assert.deepEqual(describeSource('com.webos.app.hdmi3', inputs), { id: 'com.webos.app.hdmi3', name: 'HDMI 3' }, 'ukjent navn: HDMI-nummeret');
+  assert.deepEqual(describeSource('com.webos.app.externalinput.component', []), { id: 'com.webos.app.externalinput.component', name: 'Ekstern kilde' });
+  for (const appId of ['netflix', 'com.webos.app.livetv', 'youtube.leanback.v4', '', null, undefined, 42]) assert.equal(describeSource(appId, inputs), null, String(appId));
+});
+
+test('kilde: TV-en viser HDMI 2, og appen får vite at det er «PlayStation»', async () => {
+  const { tv, lg } = await readySession();
+  tv.flags.foreground = 'com.webos.app.hdmi2';
+  lg.refreshSource();
+  await settle();
+  assert.deepEqual(lg.source, { id: 'HDMI_2', name: 'PlayStation' });
+  assert.deepEqual(await lg.inputs(), [{ id: 'HDMI_1', name: 'HDMI 1', connected: true }, { id: 'HDMI_2', name: 'PlayStation', connected: false }], 'inngangslisten til appen er uendret');
+});
+
+test('kilde: hentes høyst hvert 4. sekund, og forsvinner når TV-en bytter til en app', async () => {
+  const { tv, lg } = await readySession();
+  const asked = () => tv.sent.control.filter((text) => text.includes('applicationManager/getForegroundAppInfo')).length;
+  tv.flags.foreground = 'com.webos.app.hdmi1';
+  const start = Date.now();
+  lg.refreshSource(start);
+  await settle();
+  lg.refreshSource(start + 1000);
+  await settle();
+  assert.equal(asked(), 1, 'ingen ny forespørsel innen 4 s');
+  assert.equal(lg.source?.name, 'HDMI 1');
+  tv.flags.foreground = 'netflix';
+  lg.refreshSource(start + SOURCE_MS + 1);
+  await settle();
+  assert.equal(asked(), 2);
+  assert.equal(lg.source, null);
+});
+
+test('kilde: TV som ikke oppgir kilde, spørres ikke igjen, og ingenting annet påvirkes', async () => {
+  const logs = [];
+  const { tv, lg } = await readySession({ tv: { foregroundDenied: true }, session: { log: (line) => logs.push(line) } });
+  const asked = () => tv.sent.control.filter((text) => text.includes('applicationManager/getForegroundAppInfo')).length;
+  lg.refreshSource(Date.now());
+  await settle();
+  lg.refreshSource(Date.now() + 2 * SOURCE_MS);
+  await settle();
+  assert.equal(asked(), 1);
+  assert.equal(lg.source, null);
+  assert.equal(lg.ready, true);
+  assert.equal(logs.filter((line) => line.includes('oppgir ikke kilde')).length, 1);
+});
+
+test('kilde: spørres ikke før TV-en er klar, og nullstilles ved frakobling', async () => {
+  const tv = fakeTv({ approve: false });
+  const lg = createLgSession({ keyStore: memoryKeys(), openSocket: tv.openSocket, log: () => {} });
+  await lg.connect(HOST);
+  lg.refreshSource();
+  assert.equal(tv.sent.control.filter((text) => text.includes('applicationManager')).length, 0);
+  lg.disconnect();
+  const { tv: tv2, lg: lg2 } = await readySession();
+  tv2.flags.foreground = 'com.webos.app.hdmi2';
+  lg2.refreshSource();
+  await settle();
+  assert.ok(lg2.source);
+  lg2.disconnect();
+  assert.equal(lg2.source, null);
 });

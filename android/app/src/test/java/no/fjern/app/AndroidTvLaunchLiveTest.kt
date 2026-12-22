@@ -28,7 +28,12 @@ import kotlin.concurrent.thread
  * Falsk Android TV-boks over ekte TLS som bare åpner appen med én bestemt lenke, avviser én og faller ut på market://.
  */
 class AndroidTvLaunchLiveTest {
-    private class FakeBox(val reportApps: Boolean = true, val onLink: (String) -> String) : AutoCloseable {
+    private class FakeBox(
+        val reportApps: Boolean = true,
+        /** Holder sin side åpen en stund etter at appen sluttet å sende, i stedet for å lukke med en gang. */
+        val lingerMs: Long = 0,
+        val onLink: (String) -> String,
+    ) : AutoCloseable {
         val links = CopyOnWriteArrayList<String>()
         @Volatile var currentApp = "com.google.android.tvlauncher"
         private val server: SSLServerSocket
@@ -93,7 +98,10 @@ class AndroidTvLaunchLiveTest {
                 val input = socket.getInputStream()
                 while (true) {
                     val read = input.read(buffer)
-                    if (read < 0) break
+                    if (read < 0) {
+                        if (lingerMs > 0) Thread.sleep(lingerMs)
+                        break
+                    }
                     reader.feed(buffer, read)
                 }
             }
@@ -188,6 +196,56 @@ class AndroidTvLaunchLiveTest {
             }
             assertEquals(tv2.links.last(), box.links.last())
             assertEquals(null, memory.get("androidtv:127.0.0.1").links["tv2play"])
+            atv.disconnect()
+        }
+        scope.cancel()
+        dir.deleteRecursively()
+    }
+
+    /** Klar på en ny, åpen forbindelse (ikke bare «klar» fra den gamle, før lesetråden har merket at den er lukket). */
+    private fun live(atv: AndroidTvSession): Boolean {
+        if (!atv.ready) return false
+        val remote = AndroidTvSession::class.java.getDeclaredField("remote").apply { isAccessible = true }.get(atv)
+            ?: return false
+        return remote.javaClass.getDeclaredField("open").apply { isAccessible = true }.get(remote) as Boolean
+    }
+
+    /** Bryter appens skriveside (som når boksen nettopp har lukket forbindelsen), mens forbindelsen ser åpen ut. */
+    private fun breakOutput(atv: AndroidTvSession) {
+        val remote = AndroidTvSession::class.java.getDeclaredField("remote").apply { isAccessible = true }.get(atv)!!
+        val socket = remote.javaClass.getDeclaredField("socket").apply { isAccessible = true }.get(remote) as javax.net.ssl.SSLSocket
+        socket.shutdownOutput()
+    }
+
+    /**
+     * Regresjon (3.4.0): en skriving mot en forbindelse boksen nettopp hadde lukket, ga en rå SocketException
+     * (testen over feilet av og til i CI). Nå gir den en forståelig feil, og appen kobler til igjen.
+     */
+    @Test fun writeToAConnectionTheBoxJustClosedGivesAClearErrorAndReconnects(): Unit = runBlocking {
+        val dir = Files.createTempDirectory("fjern-atv").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val lines = CopyOnWriteArrayList<String>()
+        // Boksen lukker ikke selv: appen oppdager bruddet først når den skriver, som i CI-feilen.
+        FakeBox(reportApps = false, lingerMs = 3000) { "" }.use { box ->
+            val atv = session(box, dir, scope, lines)
+            atv.connect("127.0.0.1")
+            waitFor { atv.ready }
+            breakOutput(atv)
+            try {
+                atv.command("Up")
+                fail("forventet feil")
+            } catch (e: UserError) {
+                assertEquals(AndroidTvSession.RECONNECTING, e.message)
+            }
+            waitFor { live(atv) }
+            atv.command("Up")
+            // Også midt i «åpne app»: lenken gir «forbindelsen falt», og neste lenke prøves etter ny tilkobling.
+            breakOutput(atv)
+            val result = atv.launch("tv2play")
+            assertEquals(false, result.verified)
+            assertTrue("logget: $lines", lines.count { it.contains("kunne ikke sende") } == 2)
+            waitFor { live(atv) }
+            atv.command("Up")
             atv.disconnect()
         }
         scope.cancel()

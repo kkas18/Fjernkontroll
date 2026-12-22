@@ -78,6 +78,21 @@ class LgSession(
          * uteblir betyr at forbindelsen er død (TV-en i hvilemodus, nytt Wi‑Fi-punkt), og da kobler vi til på nytt.
          */
         const val HEARTBEAT_MS = 15_000L
+
+        /**
+         * Hvilken kilde TV-en viser. En HDMI- eller annen ekstern inngang er en egen «app» på webOS
+         * (com.webos.app.hdmi2 osv.). Inngangslisten gir appId per inngang, med navnet brukeren har gitt
+         * den (for eksempel «Allente»). Apper og TV-kanaler gir null. Samme regler som lib/lg.mjs.
+         */
+        val INPUT_APP = Regex("^com\\.webos\\.app\\.(hdmi\\d+|externalinput\\.[\\w.]+|av\\d*|component\\d*)$", RegexOption.IGNORE_CASE)
+        const val SOURCE_MS = 4000L
+
+        fun describeSource(appId: String?, inputs: List<InputApp>): Source? {
+            if (appId == null || !INPUT_APP.matches(appId)) return null
+            inputs.firstOrNull { it.appId == appId }?.let { return Source(it.id, it.name) }
+            val hdmi = Regex("hdmi(\\d+)$", RegexOption.IGNORE_CASE).find(appId)
+            return Source(appId, if (hdmi != null) "HDMI ${hdmi.groupValues[1]}" else "Ekstern kilde")
+        }
         const val POINTER_URI = "ssap://com.webos.service.networkinput/getPointerInputSocket"
 
         /**
@@ -148,6 +163,14 @@ class LgSession(
             MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(":") { "%02X".format(it) }
     }
 
+    /** Kilden TV-en viser (en inngang), slik den sendes til grensesnittet. */
+    data class Source(val id: String, val name: String) {
+        fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
+    }
+
+    /** En inngang med appId-en webOS bruker når inngangen vises. */
+    data class InputApp(val appId: String, val id: String, val name: String)
+
     private class CertificateMismatch : Exception("Sertifikatet til TV-en er endret")
 
     /** En åpen WebSocket med tilhørende sertifikatavtrykk (for wss). */
@@ -167,6 +190,11 @@ class LgSession(
     @Volatile var code: String? = null; private set
     @Volatile var canWake = false; private set
     @Volatile var model: String? = null; private set
+    @Volatile var source: Source? = null; private set
+    private var sourceAt = 0L
+    private var sourceBusy = false
+    private var sourceUnsupported = false
+    private var inputApps: List<InputApp> = emptyList()
     private var lastPlay = false
 
     private var generation = 0
@@ -265,6 +293,7 @@ class LgSession(
         closeSocket(control)
         host = null; control = null; pointer = null; ready = false; status = IDLE; code = null; canWake = false; apps = emptyList(); model = null
         pointerOpening = null; secure = false; lastHeard = 0L; misses = 0; probing = false
+        source = null; sourceAt = 0L; sourceBusy = false; sourceUnsupported = false; inputApps = emptyList()
     }
 
     /**
@@ -443,6 +472,36 @@ class LgSession(
      * Kalles ved hver statusforespørsel fra appen (hvert 2,5 s mens den er åpen). Har TV-en vært stille
      * lenge, spør vi om lydstatus; svar som uteblir, telles i request(). I bakgrunnen sendes ingenting.
      */
+    /**
+     * Hvilken kilde TV-en viser, hentet høyst hvert 4. sekund og bare når appen spør etter status (den er
+     * åpen). Navnet på inngangen hentes første gang en ukjent inngang vises. Sier TV-en nei (manglende
+     * tillatelse eller eldre webOS), spør vi ikke igjen i denne økten.
+     */
+    fun refreshSource() {
+        scope.launch(state) {
+            val now = System.currentTimeMillis()
+            if (!ready || sourceBusy || sourceUnsupported || now - sourceAt < SOURCE_MS) return@launch
+            sourceBusy = true
+            sourceAt = now
+            val gen = generation
+            try {
+                val appId = request("ssap://com.webos.applicationManager/getForegroundAppInfo")?.optString("appId")?.ifEmpty { null }
+                if (appId != null && INPUT_APP.matches(appId) && inputApps.none { it.appId == appId }) {
+                    try { loadInputs() } catch (e: Exception) { e.rethrowCancellation() }
+                }
+                if (current(gen)) source = describeSource(appId, inputApps)
+            } catch (e: Exception) {
+                e.rethrowCancellation()
+                if (current(gen) && e is UserError && e.status == 502 && control?.open == true) {
+                    sourceUnsupported = true
+                    log("LG: TV-en oppgir ikke kilde (${e.message})")
+                }
+            } finally {
+                if (current(gen)) sourceBusy = false
+            }
+        }
+    }
+
     fun keepAlive() {
         scope.launch(state) {
             val socket = control
@@ -724,18 +783,27 @@ class LgSession(
 
     private var inputList: List<Input> = emptyList()
 
-    suspend fun inputs(): List<Input> = withContext(state) {
-        if (!ready) throw UserError(status, 409)
+    /** Henter inngangene (med appId, så kilden kan få navnet brukeren har gitt inngangen). Kjører på state. */
+    private suspend fun loadInputs(): List<Input> {
         val devices = request("ssap://tv/getExternalInputList", timeoutMs = 8000)?.optJSONArray("devices") ?: JSONArray()
         val list = mutableListOf<Input>()
+        val apps = mutableListOf<InputApp>()
         for (i in 0 until devices.length()) {
             val device = devices.optJSONObject(i) ?: continue
             val id = runCatching { Validate.inputId(device.optString("id")) }.getOrNull() ?: continue
-            list += Input(id, device.optString("label").ifEmpty { id }.take(60), device.optBoolean("connected", true))
+            val input = Input(id, device.optString("label").ifEmpty { id }.take(60), device.optBoolean("connected", true))
+            list += input
+            device.optString("appId").take(120).ifEmpty { null }?.let { apps += InputApp(it, input.id, input.name) }
             if (list.size >= 24) break
         }
         inputList = list
-        list
+        inputApps = apps
+        return list
+    }
+
+    suspend fun inputs(): List<Input> = withContext(state) {
+        if (!ready) throw UserError(status, 409)
+        loadInputs()
     }
 
     suspend fun switchInput(id: String) = withContext(state) {

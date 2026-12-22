@@ -373,7 +373,16 @@ class AndroidTvSession(
     private fun send(payload: ByteArray) {
         val conn = remote
         if (!ready || conn == null || !conn.open) throw UserError(status, 409)
-        conn.write(payload)
+        try {
+            conn.write(payload)
+        } catch (e: java.io.IOException) {
+            // Boksen lukket forbindelsen før lesetråden rakk å merke det (f.eks. på en market://-lenke). Lukk den
+            // selv, så lesetråden avslutter og gjenoppkoblingen starter, og gi en forståelig feil i stedet for en
+            // rå SocketException.
+            log("Android TV: kunne ikke sende (${e.message}), kobler til igjen")
+            conn.close()
+            throw UserError(RECONNECTING, 502)
+        }
     }
 
     // --- Fjernkontroll-kanalen ---
@@ -680,7 +689,12 @@ class AndroidTvSession(
         val errorsBefore = errors
         if (currentApp == app.pkg) currentApp = null // må meldes på nytt
         log("Android TV: åpner ${app.name} med $link")
-        send(remoteAppLink(link))
+        try {
+            send(remoteAppLink(link))
+        } catch (e: UserError) {
+            // Forbindelsen falt før eller under sendingen: som når boksen faller ut på lenken (neste lenke prøves).
+            return "dropped"
+        }
         var outcome = "none"
         // Uten appmeldinger venter vi bare på en eventuell avvisning eller frakobling.
         until(if (appReports) launchWaitMs else minOf(launchWaitMs, 1200)) {
@@ -729,10 +743,11 @@ class AndroidTvSession(
             var previous: String? = null
             for (link in order) {
                 if (host != target) throw UserError(LOST, 409)
-                if (!ready) {
-                    // Forbindelsen falt etter forrige lenke. Melder boksen etter ny tilkobling at appen er åpen,
-                    // virket forrige lenke likevel.
-                    if (!until(reconnectWaitMs) { ready }) break
+                if (!ready || remote?.open != true) {
+                    // Forbindelsen falt etter forrige lenke (også når vi selv oppdaget det ved sending, før lukkingen
+                    // er behandlet): vent på en ny, åpen forbindelse. Melder boksen da at appen er åpen, virket
+                    // forrige lenke likevel.
+                    if (!until(reconnectWaitMs) { ready && remote?.open == true }) break
                     if (until(1000) { currentApp == app.pkg }) {
                         save(previous)
                         log("Android TV: ${app.name} er åpen")

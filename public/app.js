@@ -122,6 +122,8 @@ function applyStatus(status) {
   state.message = status.state || '';
   state.code = status.code || null;
   state.capabilities = status.capabilities || null;
+  // LG: kilden TV-en viser (HDMI-boks). Andre TV-typer oppgir den ikke.
+  state.source = status.source && typeof status.source.name === 'string' ? status.source : null;
 }
 
 // ---------- Små hjelpere ----------
@@ -302,7 +304,9 @@ function render() {
   const name = device ? displayName(device, state.saved) : 'Ingen TV valgt';
   $('#deviceName').textContent = name;
   $('#deviceMeta').hidden = !device;
-  $('#deviceMeta').textContent = device ? `${typeLabel(device.type)} · ${statusWord()}` : '';
+  // Tilkoblet og på en HDMI-kilde: vis kilden i stedet for «Tilkoblet» (lampen viser fortsatt status).
+  const where = ready && state.source ? state.source.name : statusWord();
+  $('#deviceMeta').textContent = device ? `${typeLabel(device.type)} · ${where}` : '';
   $('#deviceButton').setAttribute('aria-label', device ? `${name}, ${typeLabel(device.type)} på ${device.host}. Bytt TV` : 'Velg TV');
   $('#led').dataset.state = !bridge ? 'err' : ready ? 'ok' : device ? (state.code && state.code !== 'needs-code' ? 'err' : 'busy') : 'off';
 
@@ -339,7 +343,44 @@ function render() {
   // Uten valgt TV er tilkoblingsskjermen det eneste som gir mening.
   if (!device && $('#connectView').hidden) openConnect();
   syncVolumeKeys();
+  renderSourceHint();
 }
+
+// ---------- Kilde: TV-boks via HDMI ----------
+// Når TV-en viser en HDMI-kilde, går knappene til TV-en. Den sender dem videre til boksen bare med
+// HDMI-CEC (SIMPLINK hos LG). En rolig linje forklarer det, til brukeren skjuler den for kilden.
+const SOURCE_HINTS_KEY = 'fjern-source-hints';
+const sourceHintKey = () => (state.device && state.source ? `${deviceKey(state.device)}|${state.source.id}` : null);
+const sourceHintHidden = (key) => Boolean(storage.read(SOURCE_HINTS_KEY, {})[key]);
+function hideSourceHint() {
+  const key = sourceHintKey();
+  if (!key) return;
+  const hidden = storage.read(SOURCE_HINTS_KEY, {});
+  hidden[key] = true;
+  storage.write(SOURCE_HINTS_KEY, hidden);
+  renderSourceHint();
+}
+function renderSourceHint() {
+  const key = sourceHintKey();
+  const show = Boolean(key && state.ready && !sourceHintHidden(key));
+  $('#sourceHint').hidden = !show;
+  if (show) $('#sourceName').textContent = `TV-en viser ${state.source.name}`;
+}
+$('#sourceHelp').addEventListener('click', () => {
+  const name = state.source?.name || 'en HDMI-kilde';
+  $('#sourceLead').textContent = `TV-en viser «${name}». Fjern snakker med TV-en, og TV-en sender knappetrykkene videre til boksen bare når HDMI-CEC er slått på. Hos LG heter det SIMPLINK.`;
+  $('#sourceSheet').showModal();
+});
+$('#sourceDismiss').addEventListener('click', hideSourceHint);
+$('#sourceWorks').addEventListener('click', () => {
+  hideSourceHint();
+  closeSheet($('#sourceSheet'));
+  toast('Fint. Tipset vises ikke igjen for denne kilden.');
+});
+$('#sourceAddBox').addEventListener('click', () => {
+  $('#sourceSheet').close();
+  openConnect();
+});
 
 function switchView(view) {
   if (!VIEWS[view] || view === state.view) return;
@@ -933,6 +974,7 @@ async function connect(device, { userInitiated = true, route = 'connect' } = {})
   // Samme TV på nytt (f.eks. «Prøv igjen»): appraden blir stående nedtonet til TV-en svarer.
   if (!state.device || !sameDevice(state.device, device)) {
     state.apps = [];
+    state.source = null;
     inputsFor = null;
   }
   state.device = device;
@@ -984,7 +1026,7 @@ async function refreshStatus() {
 // TV-en som er i bruk, glemmes: broen kobler fra, og den kommer ikke tilbake ved neste statusoppdatering.
 function forgetActiveDevice() {
   const token = ++state.connecting;
-  Object.assign(state, { device: null, ready: false, code: null, message: '', capabilities: null, apps: [], appsFor: null, nowPlaying: null });
+  Object.assign(state, { device: null, ready: false, code: null, message: '', capabilities: null, apps: [], appsFor: null, nowPlaying: null, source: null });
   inputsFor = null;
   storage.write('fjern-selected', null);
   api('disconnect', {}).catch(() => {}).finally(() => { if (state.connecting === token) state.connecting = 0; });
@@ -1525,7 +1567,9 @@ function renderNowPlaying() {
 }
 // Uten forbindelse kan «Spilles nå» ikke styre noe, og fjernkontrollen trenger plassen til merknaden.
 function showNowHome() {
-  $('#nowHome').hidden = !state.nowPlaying || !state.ready;
+  // Viser TV-en en HDMI-kilde (boks), går ikke YouTube-videoen lenger: da er «Spilles nå» misvisende,
+  // og plassen trengs til kildelinjen (testet på 320×568 i ui-check).
+  $('#nowHome').hidden = !state.nowPlaying || !state.ready || Boolean(state.source);
 }
 
 // Talesøk: Android-appen bruker telefonens talegjenkjenning; Chrome har sin egen.
@@ -1631,6 +1675,8 @@ function saveSettings(patch) {
 
 function renderSettings() {
   for (const input of $$('input[name="theme"]')) input.checked = input.value === settings.theme;
+  const padMode = $('#touchpad').hidden ? 'dpad' : 'touch';
+  for (const input of $$('input[name="padMode"]')) input.checked = input.value === padMode;
   $('#setLarge').checked = settings.large;
   $('#setVolumeKeys').checked = settings.volumeKeys;
   $('#setHaptics').checked = settings.haptics;
@@ -1645,6 +1691,9 @@ $('#settingsOpen').addEventListener('click', () => {
 });
 $$('input[name="theme"]').forEach((input) => input.addEventListener('change', () => {
   if (input.checked) saveSettings({ theme: input.value });
+}));
+$$('input[name="padMode"]').forEach((input) => input.addEventListener('change', () => {
+  if (input.checked) setPadMode(input.value);
 }));
 $('#setLarge').addEventListener('change', (event) => saveSettings({ large: event.currentTarget.checked }));
 $('#setVolumeKeys').addEventListener('change', (event) => saveSettings({ volumeKeys: event.currentTarget.checked }));

@@ -103,6 +103,13 @@
           <div id="appGrid" class="quick-grid"></div>
         </section>
         <div id="nowHome" class="nowbar" hidden></div>
+        <!-- TV-en viser en HDMI-kilde (f.eks. en Allente-boks): knappene går til TV-en, ikke til boksen. -->
+        <div id="sourceHint" class="source-hint" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-hdmi"/></svg>
+          <p class="source-hint-text"><strong id="sourceName"></strong><span>Styres ikke boksen?</span></p>
+          <button id="sourceHelp" class="btn small" type="button" aria-haspopup="dialog" aria-controls="sourceSheet">Slik gjør du</button>
+          <button id="sourceDismiss" class="icon-btn plain" type="button" aria-label="Skjul tipset for denne kilden"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
 
         <div class="pad-area">
           <button id="padMode" class="mode-toggle" type="button" aria-pressed="false" aria-label="Bytt til berøringsflate">
@@ -221,6 +228,7 @@
           <li>LG: «LG Connect Apps» eller «Mobil TV på» må være slått på (navnet varierer per modell).</li>
           <li>Kobler TV-en fra av seg selv? Slå på «Hurtigstart+» (Quick Start+) i TV-ens innstillinger, så holder den Wi‑Fi oppe. Gi gjerne TV-en fast IP-adresse i ruteren.</li>
           <li>Samsung: har du trykket <i>Avvis</i> tidligere, tillat Fjern under <i>Innstillinger → Generelt → Ekstern enhetsbehandling → Enhetstilkoblingsbehandling</i>.</li>
+          <li>TV-boks via HDMI (for eksempel Allente): Bokser med Android TV eller Google TV legges til her. Eldre bokser styres gjennom TV-en, med SIMPLINK/HDMI-CEC slått på.</li>
         </ol>
         <p>Fjern støtter Roku, LG webOS, Samsung (Tizen, 2016 og nyere) og Android TV / Google TV (for eksempel Telia-boksen, Sony og Philips). Alt skjer lokalt, uten konto eller sky.</p>
         <button id="diagOpen" class="btn" type="button">Vis feilsøkingslogg</button>
@@ -278,6 +286,24 @@
     <button id="addTv" class="btn primary wide" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Legg til TV</span></button>
   </dialog>
 
+  <dialog id="sourceSheet" class="sheet" aria-labelledby="sourceTitle">
+    <div class="sheet-head">
+      <h2 id="sourceTitle">Styre en boks via HDMI</h2>
+      <button class="icon-btn" type="button" data-close="sourceSheet" aria-label="Lukk"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p id="sourceLead" class="sheet-lead"></p>
+    <ol class="source-steps">
+      <li><strong>På TV-en:</strong> Innstillinger → Alle innstillinger → Generelt → Enheter → HDMI-innstillinger → slå på <strong>SIMPLINK (HDMI-CEC)</strong>. På eldre LG-modeller ligger SIMPLINK rett under Generelt.</li>
+      <li><strong>På boksen:</strong> Slå på <strong>HDMI-CEC</strong> hvis valget finnes, ofte under System eller Bilde og lyd.</li>
+      <li><strong>Test med TV-ens egen fjernkontroll.</strong> Styrer den boksen, gjør Fjern det også.</li>
+    </ol>
+    <p class="hint">Styrer ikke TV-ens fjernkontroll boksen, støtter ikke boksen HDMI-CEC. Har boksen Android TV eller Google TV, kan du legge den til i Fjern og styre den direkte.</p>
+    <div class="step-actions">
+      <button id="sourceWorks" class="btn primary" type="button">Det virker</button>
+      <button id="sourceAddBox" class="btn" type="button">Legg til boksen</button>
+    </div>
+  </dialog>
+
   <dialog id="settingsSheet" class="sheet" aria-labelledby="settingsTitle">
     <div class="sheet-head">
       <h2 id="settingsTitle">Innstillinger</h2>
@@ -288,6 +314,11 @@
       <label><input type="radio" name="theme" value="auto"><span>Automatisk</span></label>
       <label><input type="radio" name="theme" value="light"><span>Lyst</span></label>
       <label><input type="radio" name="theme" value="dark"><span>Mørkt</span></label>
+    </fieldset>
+    <fieldset class="segmented settings-group">
+      <legend>Styring</legend>
+      <label><input type="radio" name="padMode" value="dpad"><span>Piler</span></label>
+      <label><input type="radio" name="padMode" value="touch"><span>Berøringsflate</span></label>
     </fieldset>
     <label class="setting">
       <span class="setting-text"><strong>Stor tekst og knapper</strong><small>Lettere å lese og å treffe.</small></span>
@@ -411,7 +442,7 @@
     </div>
   </dialog>
 
-  <div id="toast" class="toast" role="alert" popover="manual"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" popover="manual"></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -44,6 +44,7 @@ Oppdater med `cd ~/fjern && git pull`.
   - Utseende: Automatisk, Lyst eller Mørkt.
   - **Stor tekst og knapper**, som er lettere å lese og treffe. Styrekorset krymper fortsatt etter plassen, så ingenting overlapper.
   - **Volumknappene styrer TV-en** (Android-appen, på som standard): Telefonens volumknapper endrer TV-volumet mens appen er åpen og en TV er valgt. På «Koble til TV», eller uten TV, styrer de telefonen som vanlig.
+  - Styring: piler eller berøringsflate.
   - Vibrasjon ved trykk.
   - Feilsøkingslogg og versjon.
 - **Fjernkontroll:** navigasjon med OK, eller en **berøringsflate** (bytt med knappen i hjørnet; valget huskes). På flaten sveiper du for piltaster, ett steg per 40 px, og trykker for OK. Under den står Tilbake, Hjem, Mer, volum, lyd av, kanal (skjules på Roku-spillere uten TV) og avspilling. Hold inne piler og volum for å gjenta.
@@ -51,6 +52,7 @@ Oppdater med `cd ~/fjern && git pull`.
 - **Slå på og av:** Roku-TV-er slås på med `PowerOn`. LG slås på med Wake-on-LAN når TV-en har vært tilkoblet én gang og **Slå på via Wi‑Fi** er aktivert på TV-en (ofte under *Mobil TV på*; plasseringen varierer per modell).
 - **YouTube:** søk i YouTube-fanen (eller 🎤 for talesøk), og se resultatene med bilder på mobilen. Treffene og forslag til søkeord kommer mens du skriver, uten å trykke Søk. Trykk på en video, så spilles den på TV-en, og «Spilles nå» viser hva som går, både i fanen og på fjernkontrollen. Søket leser YouTubes offentlige søkeside gjennom broen, og forslagene kommer fra Googles forslagstjeneste. Ingen konto eller API-nøkkel trengs. Talesøk bruker telefonens egen talegjenkjenning i Android-appen, og Chromes i nettversjonen.
 - **Skriv på TV** (under **Mer**): skriv i tekstfeltet som er åpent på TV-en, for eksempel et passord, og slett tegn eller trykk Enter.
+- **TV-boks via HDMI (LG):** Appen ser hvilken kilde TV-en viser, for eksempel «Allente» på HDMI 2, og viser den øverst. En rolig linje forklarer at knappene går til TV-en. Under «Slik gjør du» står det hvordan boksen styres gjennom TV-en med SIMPLINK (HDMI-CEC). Linjen kan skjules per kilde. En boks med Android TV eller Google TV kan legges til og styres direkte.
 - **Stabil LG-forbindelse:** Lukker TV-en navigasjonen, åpnes den på nytt ved neste knappetrykk, og resten virker imens. Mens appen er åpen, sjekkes det at TV-en svarer: Har den vært stille i 15 sekunder, spør appen om lydstatus. Uteblir to svar (TV-en i hvilemodus, nytt Wi‑Fi-punkt), kobler appen til på nytt med lagret nøkkel, uten ny godkjenning. Gjenoppkoblingen prøver i ca. 4,5 minutter. På nyere LG-modeller med stengt port 3000 åpnes navigasjonen kryptert på port 3001. Roku har helsesjekk.
 
 ## Krav

@@ -747,3 +747,66 @@ Skår etter: **9/10**. Det som gjenstår er å teste tilkoblingen mot ekte TV-er
   - Et falskt Android-grensesnitt: tema mot systemlinjene, og volumknappene på, av og på «Koble til TV», med volum opp sendt til TV-en.
 - Skjermbilder ligger i `docs/revisjon/runde16/` (`oversikt.png` viser lyst og mørkt tema, Innstillinger og stor tekst).
 - Kotlin: **44/44**. `NativeBridge.kt` kompileres nå også lokalt, med små stand-ins for WebView. `MainActivity` bygges i CI.
+
+## Runde 17: vurdering med skår, og hjelp for TV-boks via HDMI (3.4.0)
+**Brukerens ønske:** Forbedre appen og gi en skår for design, brukervennlighet og funksjonalitet.
+
+**Bakgrunn:** Brukeren har en LG-TV og en eldre Allente-boks på HDMI. Når boksen vises, styrer ikke knappene i appen den.
+
+**Metode:** Designgjennomgang på modenhetsnivå L0: prosjektet har tokens i CSS, men ingen egen `DESIGN.md`. Den hadde fire deler:
+- visuell kvalitet: kvadrat-, 3-sekund- og gråtonetest
+- brukervennlighet: Nielsens 10 heuristikker og kognitiv last
+- tilgjengelighet: WCAG 2.1 AA
+- bevegelse
+
+Grunnlaget var skjermbilder av alle skjermer i begge temaer, og målt kontrast fra `ui-check`.
+
+### Skår før (3.3.0)
+| Område | Skår | Begrunnelse |
+|---|---|---|
+| Design | **8,5/10** | Rolig og konsekvent med én aksent, tonale flater, lyst og mørkt tema og kontrast ≥ 4,95:1. Trekk for svak fokusmarkering og en ensom ikonknapp i hjørnet. |
+| Brukervennlighet | **8/10** | Tilkoblingen er enkel, og det finnes stor tekst og volumknapper. Trekk fordi appen ikke ga beskjed når knappene gikk til TV-en mens en HDMI-boks ble vist, og fordi berøringsflaten bare kunne slås på med en ikonknapp. |
+| Funksjonalitet | **8/10** | Fire TV-plattformer, merket finnes fra IP, stabil LG-forbindelse og YouTube. Begrensning: bokser uten nettverksstyring kan ikke styres. Det er en grense i maskinvaren, og telefonen har ingen IR. |
+
+### Hva fungerer godt
+- Én aksent (OK, aktiv fane og valgt alternativ) og tonale flater. Kontrasten måles automatisk i begge temaer, og den laveste verdien er 4,95:1.
+- Oppsettet følger plassen (container queries). Det er ingen overlapping for 4 TV-typer × 5 størrelser × alle tilstander, også med stor tekst.
+- Tilkoblingen søker automatisk, finner merket fra IP og veileder per merke. LG-forbindelsen reparerer seg selv.
+- Bevegelsene er korte og har en hensikt (120–240 ms), og `prefers-reduced-motion` respekteres.
+
+### Funn
+| # | Alvor | Område | Funn | Retting |
+|---|---|---|---|---|
+| 1 | P1 | Brukervennlighet (H1, H9, H10) | Når LG-TV-en viser en HDMI-boks, går knappene til TV-en uten noen forklaring. Brukeren så bare at «knappene ikke virker». | Appen ser kilden (se under) og forklarer den. |
+| 2 | P2 | Tilgjengelighet (2.4.7) | Fokus på pilene var nesten usynlig (`--press-tint`, om lag 1,1:1). | Fokus vises med aksentflate og aksentfarge. |
+| 3 | P2 | Brukervennlighet (H6) | Berøringsflaten kunne bare velges med en ikonknapp uten tekst. | Ny innstilling «Styring: Piler / Berøringsflate». |
+| 4 | P2 | Tilgjengelighet (4.1.3) | Alle meldinger hadde `role="alert"` og avbrøt skjermleseren, også «Kopiert». | `role="status"` (rolig). |
+| 5 | P3 | Tilgjengelighet (2.4.7) | Fokusringen på vippebryteren ble klippet av de runde hjørnene. | Ringen tegnes på innsiden. |
+| 6 | P3 | Funksjonalitet | Eldre bokser uten HDMI-CEC kan ikke styres av noen app via TV-en. | Hjelpen forklarer det ærlig og viser veien videre: en Android TV-boks kan legges til direkte. |
+| 7 | P3 | Tilgjengelighet (1.4.4) | Tekstzoom er begrenset til 115 % i Android-appen. | «Stor tekst og knapper» dekker behovet. Grensen kan heves senere. |
+
+### Utbedring
+1. **Kilden TV-en viser** (LG, i Node `lib/lg.mjs` og Android `Lg.kt`):
+   - `getForegroundAppInfo` hentes høyst hvert 4. sekund, og bare mens appen spør etter status. Det betyr at ingenting sendes i bakgrunnen.
+   - En HDMI-inngang (`com.webos.app.hdmiN`) slås opp i inngangslisten. Da får kilden navnet brukeren har gitt inngangen, for eksempel «Allente».
+   - Sier TV-en nei, spør appen ikke igjen i økten. Statusen får `source: {id, name}`.
+2. **Grensesnittet:**
+   - Øverst står «LG webOS · Allente».
+   - En rolig linje sier «TV-en viser Allente · Styres ikke boksen?» med knappen «Slik gjør du».
+   - Hjelpearket forklarer SIMPLINK på TV-en, HDMI-CEC på boksen og testen med TV-ens fjernkontroll. Knappene er «Det virker» og «Legg til boksen».
+   - Linjen kan skjules per kilde, og valget huskes.
+   - Tipset står også i «Finner du ikke TV-en?».
+3. Rettingene for funn 2–5.
+4. **Android TV: sending mot en forbindelse boksen nettopp lukket** (`AndroidTv.kt`). Boksen kan lukke forbindelsen, for eksempel på en `market://`-lenke. Sendte appen noe før lesetråden merket det, slapp en rå `SocketException` ut. Den viste seg som en ustabil test i CI.
+   - Nå lukker appen forbindelsen selv og kobler til igjen. Brukeren får «Forbindelsen falt ut. Kobler til igjen …».
+   - Under «åpne app» regnes lenken som «forbindelsen falt». Neste lenke prøves først når den nye forbindelsen er åpen.
+   - Regresjonstesten bruker en falsk boks som holder sin side åpen, så feilen fanges hver gang uten rettingen.
+
+### Skår etter (3.4.0)
+| Område | Skår | Endring |
+|---|---|---|
+| Design | **9/10** | Fokus vises tydelig, og den nye linjen bruker samme tonale flate og aksent. |
+| Brukervennlighet | **9/10** | Appen forklarer hvorfor knappene går til TV-en og hvordan boksen kan styres. Styringen kan velges i Innstillinger, og meldingene avbryter ikke skjermleseren. |
+| Funksjonalitet | **8,5/10** | Appen kjenner kilden på LG, med navn. Grensen gjenstår: eldre bokser uten HDMI-CEC kan ikke styres, og Samsung og Android TV oppgir ikke kilde. |
+
+**Samlet: 8,8/10** (før: 8,2). Det som gjenstår, er å teste kildevisningen på flere LG-modeller.
